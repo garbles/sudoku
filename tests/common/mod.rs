@@ -1,7 +1,7 @@
 //! Helpers for the tests: an app with a known environment, and input as a player gives it.
 #![allow(dead_code)]
 
-use sudoku::app::{App, Env, Input, Menu, Panel, Tool, HAND_TOUCH_MS};
+use sudoku::app::{App, Env, Highlight, Input, Menu, Panel, Tool, HAND_TOUCH_MS};
 use sudoku::font::Fonts;
 use sudoku::game::{cells, Cell, Game};
 use sudoku::layout::{self, cell_origin, cell_size, Rect};
@@ -422,8 +422,19 @@ pub fn model_in_completed_group(g: &Game, cell: Cell) -> bool {
     model_completed_groups(g).iter().any(|group| group.contains(&cell))
 }
 
+/// The highlight state for a digit highlight `d`, or None (§0 `Highlight`, HLT-3).
+pub fn digit_highlight(d: Option<u8>) -> Highlight {
+    d.map_or(Highlight::None, Highlight::Number)
+}
+
+/// The revealed cells of the highlight state, in row order (HNT-7, HNT-14).
+pub fn revealed_cells(app: &App) -> Vec<Cell> {
+    app.ui.highlight.revealed().iter().collect()
+}
+
 /// BRD-7: the background of a cell, from the first rule that applies. The revealed incorrect number
-/// (HNT-8) has the clash color, and a revealed cell (HNT-7) has the highlight color.
+/// (HNT-8) has the clash color. A cell with the digit `digit(highlight)`, or a cell of
+/// `revealed(highlight)` (HNT-7, HNT-14), has the highlight color.
 pub fn model_background(app: &App, cell: Cell) -> [u8; 3] {
     let (g, s) = (&app.game, &app.settings);
     let v = g.value_at(cell);
@@ -431,7 +442,7 @@ pub fn model_background(app: &App, cell: Cell) -> [u8; 3] {
         Color::White.rgb()
     } else if model_clashing(g, cell) || g.incorrect_shown.is_some_and(|i| i.cell == cell) {
         s.color_clash.rgb()
-    } else if app.ui.highlight == Some(v) || app.ui.revealed.contains(cell) {
+    } else if app.ui.highlight.digit() == Some(v) || app.ui.highlight.revealed().contains(cell) {
         s.color_highlight.rgb()
     } else if s.completed_color_on && s.color_completed != Color::White && !g.completed && model_in_completed_group(g, cell) {
         s.color_completed.rgb()

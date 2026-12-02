@@ -7,9 +7,9 @@ mod inv_groups;
 
 use common::*;
 use inv_groups::{board_color_error, game_with_full_row, group_cells, outside_clash, palette_rgb, ROW};
-use sudoku::app::{new_game, App, Input, Menu, Panel, Screen, Tool, OVERLAY_MS, RECOGNITION_PAUSE_MS, WRITING_IDLE_MS};
+use sudoku::app::{new_game, App, Highlight, Input, Menu, Panel, Screen, Tool, OVERLAY_MS, RECOGNITION_PAUSE_MS, WRITING_IDLE_MS};
 use sudoku::font::{Anchor, Fonts, Weight};
-use sudoku::game::{cells, mark_bit, Cell, Game};
+use sudoku::game::{cells, mark_bit, Cell, CellSet, Game};
 use sudoku::generator::MODES;
 use sudoku::layout::{self, cell_size, Button, Rect};
 use sudoku::reference;
@@ -254,11 +254,18 @@ fn the_micro_cell_lines_show_the_pattern_of_the_gray_of_the_setting() {
 #[test]
 fn starting_digits_are_black_and_entries_are_dark_gray() {
     // BRD-8: the darkest pixel of a starting digit is black. The darkest pixel of an entry is #1E1E1E.
-    // The cell colors (also clash and highlight) do not change the digit color.
+    // The cell colors (also clash and highlight, with a digit and with revealed numbers, HNT-14) do not
+    // change the digit color.
     let fonts = fonts();
-    for (starting, highlight) in [(Color::Gray, None), (Color::Blue, Some(9)), (Color::White, Some(2))] {
+    let sample = reference::sample_game();
+    let mut entries = CellSet::default();
+    for c in cells().filter(|&c| sample.is_entry(c)) {
+        entries.insert(c);
+    }
+    assert!(!entries.is_empty(), "the fixture has entries");
+    for (starting, highlight) in [(Color::Gray, Highlight::None), (Color::Blue, Highlight::Number(9)), (Color::White, Highlight::Number(2)), (Color::Gray, Highlight::Reveal(entries))] {
         let mut app = reference::app(&fonts);
-        app.game = reference::sample_game();
+        app.game = sample.clone();
         app.settings.color_starting = starting;
         app.ui.highlight = highlight;
         let pm = draw_app(&app, &fonts);
@@ -1442,7 +1449,7 @@ fn each_pair_of_cell_colors_has_the_order_of_brd_7() {
     assert_eq!(background_at(&pm, outside), palette_rgb(Color::White), "an empty cell");
 
     // Highlight over completed.
-    app.ui.highlight = Some(digit);
+    app.ui.highlight = Highlight::Number(digit);
     let pm = draw_app(&app, &fonts);
     assert_eq!(board_color_error(&pm, &app), None);
     assert_eq!(background_at(&pm, entry), palette_rgb(highlight), "highlight over completed");
@@ -1451,9 +1458,27 @@ fn each_pair_of_cell_colors_has_the_order_of_brd_7() {
     assert_eq!(background_at(&pm, entry), palette_rgb(Color::White), "a White highlight is a color over completed");
     app.settings.color_highlight = highlight;
 
+    // A revealed number over completed (BRD-7, HNT-7), also with the switch "Highlight numbers" off.
+    // Reveal is not a digit highlight: the other cells with the same digit do not get the color (HNT-14).
+    let mut revealed = CellSet::default();
+    revealed.insert(entry);
+    app.ui.highlight = Highlight::Reveal(revealed);
+    let others: Vec<Cell> = cells().filter(|&c| c != entry && app.game.value_at(c) == digit).collect();
+    assert!(!others.is_empty(), "the fixture has other cells with the digit");
+    for on in [true, false] {
+        app.settings.highlight_on = on;
+        let pm = draw_app(&app, &fonts);
+        assert_eq!(board_color_error(&pm, &app), None, "BRD-7: Reveal, switch {on}");
+        assert_eq!(background_at(&pm, entry), palette_rgb(highlight), "BRD-7, HNT-7: a revealed number over completed, switch {on}");
+        for &c in &others {
+            assert_ne!(background_at(&pm, c), palette_rgb(highlight), "HNT-14: the cell {c:?} with the digit of the revealed number, switch {on}");
+        }
+    }
+    app.settings.highlight_on = true;
+
     // Clash over highlight. The clash stops the row, thus no cell of the row has the completed color.
     app.game.add_number(outside, v);
-    app.ui.highlight = Some(v);
+    app.ui.highlight = Highlight::Number(v);
     let pm = draw_app(&app, &fonts);
     assert_eq!(board_color_error(&pm, &app), None);
     assert_eq!(background_at(&pm, inside), palette_rgb(clash), "clash over highlight");
@@ -1462,7 +1487,7 @@ fn each_pair_of_cell_colors_has_the_order_of_brd_7() {
     let pm = draw_app(&app, &fonts);
     assert_eq!(background_at(&pm, inside), palette_rgb(Color::White), "a White clash color is a color over highlight");
     app.settings.color_clash = clash;
-    app.ui.highlight = None;
+    app.ui.highlight = Highlight::None;
     let pm = draw_app(&app, &fonts);
     assert_eq!(background_at(&pm, inside), palette_rgb(clash), "clash over starting number");
     assert_eq!(background_at(&pm, entry), palette_rgb(Color::White), "COL-8: the outside clash stops the color");
@@ -2011,7 +2036,7 @@ fn a_tap_on_the_empty_space_or_on_a_title_changes_nothing() {
             assert_eq!(d.app.settings, settings, "NAV-17: {at}");
             assert_eq!(d.app.ui.menu.panel(), Some(Panel::Colors), "NAV-17: {at}");
             assert_eq!(board(&d.app.game), game, "NAV-17: {at}");
-            assert_eq!(d.app.ui.highlight, None, "NAV-11: {at}");
+            assert_eq!(d.app.ui.highlight, Highlight::None, "NAV-11: {at}");
             assert!(!d.app.settings_dirty, "NAV-17: {at}: the settings file changes");
         }
         // One pixel outside the panel, at the sides that are not at the toolbar.
@@ -2129,7 +2154,7 @@ fn a_highlight_shows_with_the_menu_and_each_panel() {
         let (given, v) = first_number(&d.app.game);
         let (x, y) = micro_center(given, 5);
         d.pen_tap(x, y);
-        assert_eq!(d.app.ui.highlight, Some(v));
+        assert_eq!(d.app.ui.highlight, Highlight::Number(v));
         d.button(Button::Menu);
         for button in [None, Some(Button::Hint), Some(Button::Colors), Some(Button::Settings), Some(Button::Checkpoints), Some(Button::NewGame)] {
             let what = format!("{o:?}, right-handed {right_handed}, {button:?}");
@@ -2137,7 +2162,7 @@ fn a_highlight_shows_with_the_menu_and_each_panel() {
                 d.button(b);
                 assert!(d.app.ui.menu.panel().is_some(), "{what}");
             }
-            assert_eq!(d.app.ui.highlight, Some(v), "HLT-4: {what}");
+            assert_eq!(d.app.ui.highlight, Highlight::Number(v), "HLT-4: {what}");
             let panel = match d.app.ui.menu.panel() {
                 Some(Panel::Hint) => Some(layout::hint_panel(d.app.game.hint_state())),
                 Some(Panel::Colors) => Some(layout::colors_panel()),
@@ -2161,6 +2186,66 @@ fn a_highlight_shows_with_the_menu_and_each_panel() {
                 d.button(b);
             }
         }
+    }
+}
+
+/// The filled cells with the highlight color (a pixel near the top left corner of each cell).
+fn highlighted_cells(app: &App, fonts: &Fonts) -> Vec<Cell> {
+    let pm = draw_app(app, fonts);
+    let color = palette_rgb(app.settings.color_highlight);
+    cells()
+        .filter(|&c| app.game.is_filled(c))
+        .filter(|&c| {
+            let (cx, cy) = layout::cell_origin(c);
+            rgb_at(&pm, cx + 8, cy + 8) == color
+        })
+        .collect()
+}
+
+#[test]
+fn a_digit_highlight_and_revealed_numbers_never_show_together() {
+    // HNT-14, HNT-4, HLT-3, BRD-7: all layouts, the menu open with no panel. Number(v), then a reveal: only
+    // the revealed cell has the highlight color, not the other numbers v. A second reveal: the two
+    // revealed cells. A tap on a number w: only the numbers w, not the revealed cells. The pixels come
+    // from the drawing of the app.
+    let fonts = fonts();
+    for (o, right_handed) in LAYOUTS {
+        let _layout = InLayout::set(o, right_handed);
+        let what = format!("{o:?}, right-handed {right_handed}");
+        let mut d = Driver::new(141);
+        let (given, v) = first_number(&d.app.game);
+        d.tap_micro(given, 5);
+        assert_eq!(d.app.ui.highlight, Highlight::Number(v), "HLT-3: {what}");
+        let with_v: Vec<Cell> = cells().filter(|&c| d.app.game.value_at(c) == v).collect();
+        d.button(Button::Menu);
+        assert_eq!(highlighted_cells(&d.app, &fonts), with_v, "BRD-7: {what}: the numbers v");
+
+        let reveal = |d: &mut Driver| -> Cell {
+            d.button(Button::Hint);
+            let before = d.app.game.value;
+            let (x, y) = pixel_center(layout::hint_row());
+            d.finger_tap(x, y);
+            d.button(Button::Hint);
+            assert_eq!(d.app.ui.menu, Menu::Open(None), "the Hint panel closes");
+            cells().find(|&(r, c)| before[r as usize][c as usize] != d.app.game.value[r as usize][c as usize]).expect("HNT-4: a reveal")
+        };
+        let a = reveal(&mut d);
+        assert_eq!(highlighted_cells(&d.app, &fonts), vec![a], "HNT-14, BRD-7: {what}: only the revealed cell after a reveal");
+        let b = reveal(&mut d);
+        let mut both = vec![a, b];
+        both.sort_unstable();
+        assert_eq!(highlighted_cells(&d.app, &fonts), both, "HNT-4, BRD-7: {what}: the two revealed cells");
+
+        // A tap on a number w that is not the digit of a revealed cell.
+        let (w_cell, w) = cells()
+            .filter(|&c| d.app.game.is_given(c))
+            .map(|c| (c, d.app.game.value_at(c)))
+            .find(|&(_, w)| w != d.app.game.value_at(a) && w != d.app.game.value_at(b))
+            .expect("a starting number with a different digit");
+        d.tap_micro(w_cell, 5);
+        assert_eq!(d.app.ui.highlight, Highlight::Number(w), "HLT-3, HNT-14: {what}");
+        let with_w: Vec<Cell> = cells().filter(|&c| d.app.game.value_at(c) == w).collect();
+        assert_eq!(highlighted_cells(&d.app, &fonts), with_w, "HNT-14, BRD-7: {what}: only the numbers w after the tap");
     }
 }
 
@@ -2271,7 +2356,7 @@ fn the_move_of_a_highlight_and_a_read_under_a_highlight_go_in_one_redraw() {
         let at_press = tap(&mut d, other, 5, &mut p, &mut fb);
         assert!(at_press == highlighted, "HLT-9: {what}: the press on a different number changed the framebuffer");
         p.present(&mut d.app, &fonts, &mut fb, d.now, |_| {});
-        assert_eq!(d.app.ui.highlight, Some(w_digit), "{what}");
+        assert_eq!(d.app.ui.highlight, Highlight::Number(w_digit), "{what}");
         let one_present = fb.clone();
         settle(&mut d, &mut p, &mut fb);
         assert!(one_present == fb, "HLT-9: {what}: a tap needs a second redraw");
@@ -2300,7 +2385,7 @@ fn the_move_of_a_highlight_and_a_read_under_a_highlight_go_in_one_redraw() {
         d.now = lift + RECOGNITION_PAUSE_MS - 1;
         d.app.tick(d.now);
         p.present(&mut d.app, &fonts, &mut fb, d.now, |_| {});
-        assert!(d.app.ui.highlight.is_some() && cell_same(&fb, &highlighted, other), "HLT-9: {what}: the highlight must stay until the read");
+        assert!(d.app.ui.highlight.digit().is_some() && cell_same(&fb, &highlighted, other), "HLT-9: {what}: the highlight must stay until the read");
         // After the read, the first framebuffer with a change of the cell has the number.
         let inked = fb.clone();
         let mut with_number = None;
@@ -2315,7 +2400,7 @@ fn the_move_of_a_highlight_and_a_read_under_a_highlight_go_in_one_redraw() {
         }
         let with_number = with_number.expect("INP-5: the number does not come to the framebuffer");
         assert_eq!(d.app.game.value_at(cell), digit, "{what}");
-        assert_eq!(d.app.ui.highlight, Some(w_digit), "HLT-2, HLT-7: {what}: the read changed the highlight");
+        assert_eq!(d.app.ui.highlight, Highlight::Number(w_digit), "HLT-2, HLT-7: {what}: the read changed the highlight");
         assert!(cell_same(&with_number, &highlighted, other), "HLT-2: {what}: the read changed the highlight on the screen");
         settle(&mut d, &mut p, &mut fb);
         assert!(cell_same(&with_number, &fb, cell), "HLT-9: {what}: the number comes in a second redraw");
@@ -2354,11 +2439,11 @@ fn a_highlight_stays_through_a_mark_an_x_a_question_mark_a_number_and_a_stroke_o
         let (number, v) = first_number(&d.app.game);
         d.tap_micro(number, 5);
         settle(&mut d, &mut p, &mut fb);
-        assert_eq!(d.app.ui.highlight, Some(v), "HLT-3: {what}");
+        assert_eq!(d.app.ui.highlight, Highlight::Number(v), "HLT-3: {what}");
         let highlighted_cells: Vec<Cell> = cells().filter(|&c| d.app.game.value_at(c) == v).collect();
         // The cells of v keep their pixels, and the highlight stays in the state.
         let assert_kept = |d: &Driver, fb: &[u8], before: &[u8], why: &str| {
-            assert_eq!(d.app.ui.highlight, Some(v), "HLT-2, HLT-7: {what}: {why} changed the highlight");
+            assert_eq!(d.app.ui.highlight, Highlight::Number(v), "HLT-2, HLT-7: {what}: {why} changed the highlight");
             for &c in &highlighted_cells {
                 assert!(cell_same(fb, before, c), "HLT-2: {what}: {why} changed the highlight of {c:?} on the screen");
             }
@@ -2918,7 +3003,7 @@ fn the_board_lines_are_black_with_no_intermediate_pixel_next_to_them() {
         app.settings.color_starting = Color::Gray;
         app.settings.color_highlight = Color::Blue;
         let (_, digit) = first_number(&app.game);
-        app.ui.highlight = Some(digit);
+        app.ui.highlight = Highlight::Number(digit);
         let what = format!("{o:?}, right-handed {right_handed}");
         let pm = draw_app(&app, &fonts);
         let filled = |c: Cell| app.game.is_filled(c).then(|| model_background(&app, c));

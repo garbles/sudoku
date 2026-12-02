@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use common::*;
-use sudoku::app::{game_of_version, new_game, new_game_with_symmetry, App, Env, Panel, Screen};
+use sudoku::app::{game_of_version, new_game, new_game_with_symmetry, App, Env, Highlight, Panel, Screen};
 use sudoku::game::{cells, mark_bit, peers, Board, Cell, Change, Checkpoint, Game};
 use sudoku::generator::{count_solutions, generate_version, partner, Version, FIRST_MODE, FIRST_SYMMETRIC, MODES, VERSION};
 use sudoku::invariants::{check_app, check_game};
@@ -1396,13 +1396,13 @@ fn a_restart_of_the_app_removes_a_highlight() {
     let given = given_cell(&d.app.game);
     let (x, y) = micro_center(given, 5);
     d.pen_tap(x, y);
-    assert_eq!(d.app.ui.highlight, Some(d.app.game.value_at(given)), "the fixture has the highlight");
+    assert_eq!(d.app.ui.highlight, Highlight::Number(d.app.game.value_at(given)), "the fixture has the highlight");
     let text = serde_json::to_string(&d.app.game).unwrap();
     assert!(!text.to_lowercase().contains("highlight"), "HLT-2: the saved game has the highlight");
     let saved: Game = serde_json::from_str(&text).unwrap();
     let app = app_with_game(saved, START_TIME, 7);
     assert_eq!(app.game.value, d.app.game.value, "PER-2: the saved game comes back");
-    assert_eq!(app.ui.highlight, None, "HLT-2, PER-2: no highlight at the start");
+    assert_eq!(app.ui.highlight, Highlight::None, "HLT-2, PER-2: no highlight at the start");
     check_app(&app).unwrap();
 }
 
@@ -1831,18 +1831,21 @@ fn through_file(g: &Game, name: &str, seed: u64) -> (App, serde_json::Value) {
 
 #[test]
 fn the_hint_count_and_the_revealed_incorrect_number_go_through_the_file() {
-    // PER-1, PER-2, HNT-6, HNT-7, HNT-8: the app saves `hints` and `incorrect_shown`, and it does not
-    // save `revealed`. When the app opens again, `revealed = ∅` and no panel is open.
+    // PER-1, PER-2, HNT-6, HNT-7, HNT-8, HNT-14: the app saves `hints` and `incorrect_shown`, and it does
+    // not save `highlight` (here Reveal with two cells). When the app opens again, `highlight = None`
+    // and no panel is open.
     let mut d = Driver::from(open_app(Some(new_game(950, 2)), None, ResultsDb::in_memory(), 5));
     request_hint(&mut d);
     request_hint(&mut d);
-    assert_eq!((d.app.game.hints, d.app.ui.revealed.iter().count()), (2, 2), "HNT-4: two reveals");
+    assert_eq!((d.app.game.hints, d.app.ui.highlight.revealed().iter().count()), (2, 2), "HNT-4: two reveals");
+    assert!(matches!(d.app.ui.highlight, Highlight::Reveal(_)), "HNT-4: the fixture has Reveal");
     let (app, json) = through_file(&d.app.game, "hnt-file-revealed", 5);
     assert_eq!(json["hints"], 2, "PER-1: the name of INVARIANTS.md §0 in the file");
     assert!(json.get("incorrect_shown").is_none_or(|v| v.is_null()), "PER-1: no revealed incorrect number");
-    assert!(!json.to_string().contains("revealed"), "PER-1: the app does not save `revealed`");
+    let text = json.to_string().to_lowercase();
+    assert!(!text.contains("reveal") && !text.contains("highlight"), "PER-1: the app does not save `highlight`");
     assert_eq!(app.game, d.app.game, "PER-2: the same game, with the hint count");
-    assert!(app.ui.revealed.is_empty(), "PER-2: revealed = ∅ after a start");
+    assert_eq!(app.ui.highlight, Highlight::None, "PER-2, HNT-14: highlight = None after a start");
     assert_eq!((app.screen, app.ui.menu), (Screen::Game, sudoku::app::Menu::Open(None)), "PER-2");
     check_app(&app).unwrap();
 
@@ -1943,7 +1946,7 @@ fn a_game_file_with_a_bad_revealed_incorrect_number_opens_without_it() {
             assert_eq!(loaded, bad, "{name}");
             let app = open_app(Some(loaded), None, ResultsDb::in_memory(), 5);
             assert_eq!(app.game, Game { incorrect_shown: None, ..base.clone() }, "HNT-9: {name}, start {start}: the other values stay");
-            assert!(app.ui.revealed.is_empty(), "PER-2: {name}");
+            assert_eq!(app.ui.highlight, Highlight::None, "PER-2: {name}");
             check_app(&app).unwrap_or_else(|e| panic!("{name}: {e}"));
         }
         std::fs::remove_dir_all(&dir).ok();

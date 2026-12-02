@@ -22,6 +22,7 @@ mod common;
 use std::path::Path;
 
 use common::fonts;
+use sudoku::app::Highlight;
 use sudoku::game::cells;
 use sudoku::reference;
 use sudoku::render::{decode_png, rgb_at};
@@ -241,7 +242,7 @@ fn cell_colors_follow_the_settings() {
         a.settings.color_starting = Color::Yellow;
         a.settings.color_clash = Color::Blue;
         a.settings.color_highlight = Color::Orange;
-        a.ui.highlight = Some(5);
+        a.ui.highlight = Highlight::Number(5);
     });
     let g = reference::sample_game();
     for cell in cells() {
@@ -1081,7 +1082,7 @@ fn the_highlight_is_on_top_of_the_completed_color() {
         app.settings.color_starting = Color::Yellow;
         app.settings.color_highlight = Color::Magenta;
         app.settings.color_completed = Color::Orange;
-        app.ui.highlight = Some(5);
+        app.ui.highlight = Highlight::Number(5);
         let pm = draw_app(&fonts, &app);
         let g = &app.game;
         let (mut highlighted_in_group, mut highlighted_out) = (0, 0);
@@ -1130,7 +1131,7 @@ fn a_highlight_shows_with_the_menu_and_with_each_panel() {
         ];
         for (menu, panel) in area {
             let name = format!("{layout:?}, {menu:?}");
-            let state = |highlight: Option<u8>| {
+            let state = |highlight: Highlight| {
                 let mut app = reference::app(&fonts);
                 app.game = reference::sample_game();
                 app.settings.color_highlight = Color::Magenta;
@@ -1139,7 +1140,7 @@ fn a_highlight_shows_with_the_menu_and_with_each_panel() {
                 sudoku::invariants::check_app(&app).unwrap_or_else(|e| panic!("{name}: {e}"));
                 app
             };
-            let (with, without) = (state(Some(5)), state(None));
+            let (with, without) = (state(Highlight::Number(5)), state(Highlight::None));
             let (high, plain) = (draw_app(&fonts, &with), draw_app(&fonts, &without));
 
             // A cell shows its color if the point of `cell_background` is not under the panel.
@@ -1264,9 +1265,9 @@ fn a_retained_frame_follows_each_change_of_the_completed_color() {
         check(&app, "the clash goes away");
         app.settings.color_completed = Color::Orange;
         check(&app, "other color");
-        app.ui.highlight = Some(5);
+        app.ui.highlight = Highlight::Number(5);
         check(&app, "highlight");
-        app.ui.highlight = None;
+        app.ui.highlight = Highlight::None;
         check(&app, "no highlight");
         app.settings.completed_color_on = false;
         check(&app, "switch off");
@@ -1697,7 +1698,7 @@ fn the_small_board_has_the_colors_of_the_rules_of_the_board() {
 
         // No highlight: the panel does not change when the game has a highlighted digit.
         let plain = draw(|_| {});
-        let high = draw(|a| a.ui.highlight = Some(5));
+        let high = draw(|a| a.ui.highlight = Highlight::Number(5));
         assert!(plain.data() != high.data(), "{layout:?}: the highlight does not show on the board");
         for (x, y) in changed_pixels(&plain, &high) {
             assert!(!(pl..pl + 600).contains(&x) || !(672..=1504).contains(&y), "{layout:?}: the highlight changes ({x}, {y}) in the panel");
@@ -2607,15 +2608,16 @@ fn the_reference_states_of_the_hint_images_come_from_real_requests() {
     let revealed = state("hint-menu-revealed.png");
     assert_eq!(revealed.ui.menu, Menu::Open(Some(Panel::Hint)), "HNT-4: the panel stays open");
     assert_eq!(revealed.game.hints, 2, "HNT-6");
-    let cells: Vec<_> = revealed.ui.revealed.iter().collect();
+    let cells: Vec<_> = revealed.ui.highlight.revealed().iter().collect();
     assert_eq!(cells, vec![(0, 5), (8, 0)], "HNT-5, HNT-7: the revealed cells (row order)");
+    assert_eq!(revealed.ui.highlight.digit(), None, "HNT-14: Reveal has no digit highlight");
     assert_eq!((revealed.game.value_at((8, 0)), revealed.game.value_at((0, 5))), (3, 8));
     assert_eq!(revealed.game.undo.len(), base.game.undo.len() + 2, "HNT-4: one undo item for each reveal");
     assert!(!revealed.game.can_redo(), "HNT-4: a reveal makes the redo history empty");
     let incorrect = state("hint-menu-incorrect.png");
     assert_eq!(incorrect.game.incorrect_shown, Some(IncorrectShown { cell: (5, 5), digit: 1 }), "HNT-3");
     assert_eq!((incorrect.game.hints, incorrect.game.hint_state()), (0, HintState::Incorrect), "HNT-3, HNT-6");
-    assert!(incorrect.ui.revealed.is_empty() && incorrect.game.can_redo(), "HNT-3: nothing more changes");
+    assert!(incorrect.ui.highlight == Highlight::None && incorrect.game.can_redo(), "HNT-3: nothing more changes");
     let clash = state("hint-menu-clash.png");
     assert_eq!((clash.game.hint_state(), clash.game.incorrect_shown, clash.game.hints), (HintState::Clash, None, 0), "HNT-2");
 }
@@ -2635,7 +2637,7 @@ fn the_revealed_cells_have_the_highlight_color_and_the_incorrect_number_the_clas
             let mut app = reference::app(&fonts);
             reference_setup(name)(&mut app);
             app.ui.menu = Menu::Closed;
-            assert_eq!(app.ui.highlight, None, "{at}");
+            assert_eq!(app.ui.highlight.digit(), None, "HNT-14: {at}: no digit highlight");
             let clash = app.game.incorrect_shown.is_some();
             let set = |app: &mut sudoku::app::App, c: Color| {
                 if clash {
@@ -2674,6 +2676,49 @@ fn the_revealed_cells_have_the_highlight_color_and_the_incorrect_number_the_clas
 }
 
 #[test]
+fn a_digit_highlight_and_revealed_numbers_never_show_together() {
+    // HNT-14, BRD-7, HLT-1, HNT-7, all layouts: the board of hint-menu-revealed.png, with the revealed
+    // (8, 0) = 3 and (0, 5) = 8. Number(3) gives the highlight color to all numbers 3 and not to the
+    // revealed 8. Reveal gives it only to the two revealed cells, not to the other numbers 3. None gives
+    // it to no cell. The cached drawing of the frame follows each change of the value (also Number to
+    // Reveal and Reveal to Number) and gives the same pixels as a full drawing.
+    use sudoku::app::Menu;
+    let fonts = fonts();
+    for layout in LAYOUTS {
+        set_layout(layout);
+        let mut app = reference::app(&fonts);
+        reference_setup("hint-menu-revealed.png")(&mut app);
+        // The setup of a reference state can set its own layout.
+        set_layout(layout);
+        app.ui.menu = Menu::Closed;
+        app.settings.color_highlight = Color::Magenta;
+        let reveal = app.ui.highlight;
+        let revealed: Vec<_> = reveal.revealed().iter().collect();
+        assert_eq!(revealed, vec![(0, 5), (8, 0)], "{layout:?}: the reference state");
+        let threes: Vec<_> = cells().filter(|&c| app.game.value_at(c) == 3).collect();
+        assert!(threes.len() > 1, "{layout:?}: the board has more than one number 3");
+        let states = [Highlight::Number(3), reveal, Highlight::None, reveal, Highlight::Number(3), Highlight::None];
+        let mut record = sudoku::render::FrameRecord::default();
+        let mut frame = tiny_skia::Pixmap::new(sudoku::layout::screen_w(), sudoku::layout::screen_h()).unwrap();
+        for h in states {
+            app.ui.highlight = h;
+            sudoku::invariants::check_app(&app).unwrap_or_else(|e| panic!("{layout:?}, {h:?}: {e}"));
+            let full = draw_app(&fonts, &app);
+            let colored: Vec<_> = cells().filter(|&c| cell_background(&full, c) == Color::Magenta.rgb()).collect();
+            let want = match h {
+                Highlight::Number(_) => threes.clone(),
+                Highlight::Reveal(_) => revealed.clone(),
+                Highlight::None => Vec::new(),
+            };
+            assert_eq!(colored, want, "{layout:?}, {h:?}: the cells with the highlight color");
+            sudoku::render::draw(&mut sudoku::render::Canvas::retained(&mut frame, &mut record, &fonts), &app);
+            assert!(frame.data() == full.data(), "{layout:?}, {h:?}: the retained frame is not the same as a full drawing");
+        }
+    }
+    reset_layout();
+}
+
+#[test]
 fn the_small_boards_never_show_the_colors_of_a_hint() {
     // CKP-7, HNT-7, HNT-8: a checkpoint of the board with the revealed cells and the revealed incorrect
     // number. The Checkpoints panel has the same pixels as for the same game with no revealed cell and
@@ -2694,11 +2739,11 @@ fn the_small_boards_never_show_the_colors_of_a_hint() {
             .expect("an empty cell with an incorrect digit that does not clash");
         app.game.add_number(cell, digit);
         assert!(matches!(app.game.request_hint(), sudoku::game::Hint::Incorrect(c) if c == cell));
-        assert!(!app.ui.revealed.is_empty());
+        assert!(!app.ui.highlight.revealed().is_empty());
         assert!(app.game.save_checkpoint());
         app.ui.menu = Menu::Open(Some(Panel::Checkpoints));
         let with = draw_app(&fonts, &app);
-        app.ui.revealed = Default::default();
+        app.ui.highlight = Highlight::None;
         app.game.incorrect_shown = None;
         let without = draw_app(&fonts, &app);
         let p = sudoku::layout::ckp_panel(1);

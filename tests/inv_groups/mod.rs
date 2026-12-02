@@ -113,11 +113,11 @@ pub fn background_with_hints(s: &Settings, g: &Game, highlight: Option<u8>, reve
 /// away from the digit, the marks and the x, and inside the board lines. The model gets the revealed
 /// cells and the revealed incorrect number of the app (HNT-7, HNT-8).
 pub fn board_color_error(pm: &Pixmap, app: &App) -> Option<String> {
-    let revealed: Vec<Cell> = app.ui.revealed.iter().collect();
+    let revealed: Vec<Cell> = app.ui.highlight.revealed().iter().collect();
     let incorrect = app.game.incorrect_shown.map(|i| i.cell);
     (0..9u8).flat_map(|r| (0..9u8).map(move |c| (r, c))).find_map(|cell| {
         let (x, y) = layout::cell_origin(cell);
-        let (got, want) = (rgb_at(pm, x + 8, y + 8), background_with_hints(&app.settings, &app.game, app.ui.highlight, &revealed, incorrect, cell));
+        let (got, want) = (rgb_at(pm, x + 8, y + 8), background_with_hints(&app.settings, &app.game, app.ui.highlight.digit(), &revealed, incorrect, cell));
         (got != want).then(|| format!("BRD-7: the cell {cell:?} (value {}) has the background {got:?}, not {want:?}", app.game.value[cell.0 as usize][cell.1 as usize]))
     })
 }

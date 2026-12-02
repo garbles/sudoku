@@ -124,17 +124,67 @@ pub struct PendingInk {
     pub last_lift_at: Option<u64>,
 }
 
+/// The highlight of the board (§3.2, §6.2, HNT-14): one value, so a digit highlight and revealed
+/// numbers never show together. The app does not save it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Highlight {
+    #[default]
+    None,
+    /// All numbers of this digit (1 to 9) have the highlight color (HLT-1).
+    Number(u8),
+    /// The cells of the last reveals (§9.5, HNT-7). The set is never empty.
+    Reveal(CellSet),
+}
+
+impl Highlight {
+    /// The digit of a digit highlight. A reveal has no digit.
+    pub fn digit(self) -> Option<u8> {
+        match self {
+            Highlight::Number(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    /// The cells of the revealed numbers. Empty when the value is not a reveal.
+    pub fn revealed(self) -> CellSet {
+        match self {
+            Highlight::Reveal(s) => s,
+            _ => CellSet::default(),
+        }
+    }
+
+    /// A reveal that adds `cell` to the earlier revealed cells. The digit highlight goes (HNT-4).
+    pub fn with_revealed(self, cell: Cell) -> Highlight {
+        let mut s = self.revealed();
+        s.insert(cell);
+        Highlight::Reveal(s)
+    }
+
+    /// The value without the revealed numbers. A digit highlight stays.
+    pub fn without_reveal(self) -> Highlight {
+        match self {
+            Highlight::Reveal(_) => Highlight::None,
+            h => h,
+        }
+    }
+
+    /// The value without the digit highlight. A reveal stays.
+    pub fn without_number(self) -> Highlight {
+        match self {
+            Highlight::Number(_) => Highlight::None,
+            h => h,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct GameUi {
     pub menu: Menu,
-    pub highlight: Option<u8>,
+    pub highlight: Highlight,
     pub question: Option<(Cell, u64)>,
     /// The x of a refused tap: the cell, the digit of the micro-cell and the time when it showed
     /// (MRK-10 to MRK-18). The app does not save it (MRK-17).
     pub refused: Option<(Cell, u8, u64)>,
-    /// The cells of the last reveals, which show the highlight color (§9.5, HNT-7). It is a separate
-    /// state from `highlight`. The app does not save it.
-    pub revealed: CellSet,
     pub pending_ink: Option<PendingInk>,
     pub slider: u8,
     /// The selection of the Symmetrical switch in the New game panel (DIF-8). When the panel is not
@@ -154,15 +204,14 @@ impl GameUi {
     }
 
     /// The state of the game screen when a different screen shows (NAV-5), and after a level button
-    /// of the result card (NAV-9): the menu is closed. No revealed cell has the highlight: the
-    /// caller keeps `revealed` when the game does not change (`App::leave_game`, HNT-7).
+    /// of the result card (NAV-9): the menu is closed. The highlight is None: the caller keeps a
+    /// reveal when the game does not change (`App::leave_game`, HNT-7).
     fn closed(settings: &Settings) -> GameUi {
         GameUi {
             menu: Menu::Closed,
-            highlight: None,
+            highlight: Highlight::None,
             question: None,
             refused: None,
-            revealed: CellSet::default(),
             pending_ink: None,
             slider: settings.last_mode,
             symmetric_sel: settings.last_symmetric,
@@ -740,7 +789,7 @@ impl App {
 
         // This value is from before the press reads the ink: the toggle of a tap on a number
         // (`board_tap`).
-        let highlight_at_press = self.ui.highlight;
+        let highlight_at_press = self.ui.highlight.digit();
 
         // A press on the cell of the waiting ink, on the game screen with no panel.
         let cell = layout::board_cell(x, y);
@@ -752,7 +801,7 @@ impl App {
             match tool {
                 // The pen continues the ink: the ink gets the new stroke.
                 Some(Tool::Pen) => {
-                    self.ui.revealed = CellSet::default();
+                    self.ui.highlight = self.ui.highlight.without_reveal();
                     let ink = self.ui.pending_ink.as_mut().expect("pending ink");
                     ink.last_lift_at = None;
                     self.start_live_stroke(x, y);
@@ -874,7 +923,7 @@ impl App {
         }
         // HNT-7: a pen press or an eraser press that operates the board removes the highlight of
         // the revealed numbers. (A press that only closed a panel returned above.)
-        self.ui.revealed = CellSet::default();
+        self.ui.highlight = self.ui.highlight.without_reveal();
         match tool {
             Tool::Eraser => {
                 self.erase_at(x, y);
@@ -1024,7 +1073,8 @@ impl App {
         if v != 0 {
             // HLT-3: the same digit removes the highlight. A different digit moves it. HLT-6: no
             // highlight if the switch is off.
-            self.ui.highlight = if !self.settings.highlight_on || highlight_at_press == Some(v) { None } else { Some(v) };
+            // The tap compares only with a digit highlight, and it replaces a reveal (HNT-14).
+            self.ui.highlight = if !self.settings.highlight_on || highlight_at_press == Some(v) { Highlight::None } else { Highlight::Number(v) };
             return;
         }
         // HLT-2: a tap on an empty cell keeps the highlight (the mark or the x shows with it).
@@ -1064,7 +1114,7 @@ impl App {
             Some(d) => {
                 // HNT-7: a number that the app reads from ink removes the highlight of the
                 // revealed numbers.
-                self.ui.revealed = CellSet::default();
+                self.ui.highlight = self.ui.highlight.without_reveal();
                 let o = self.game.add_number(ink.cell, d);
                 self.after_game_change(o);
             }
@@ -1085,11 +1135,10 @@ impl App {
         if o == Outcome::Completed {
             // §8.3: the board locks and the app saves the result. CMP-3: no revealed cell has the
             // highlight, and the Hint panel closes (a reveal can complete the puzzle, HNT-4).
-            self.ui.revealed = CellSet::default();
             if self.ui.menu.panel() == Some(Panel::Hint) {
                 self.close_panel();
             }
-            self.ui.highlight = None;
+            self.ui.highlight = Highlight::None;
             self.ui.question = None;
             self.ui.refused = None;
             self.ui.pending_ink = None;
@@ -1302,7 +1351,7 @@ impl App {
                 self.settings.toggle(s);
                 self.settings_dirty = true;
                 if !self.settings.highlight_on {
-                    self.ui.highlight = None;
+                    self.ui.highlight = self.ui.highlight.without_number();
                 }
             }
             // UPD-5, UPD-9: only the update state changes. UPD-10: "Restart interface" asks the
@@ -1401,7 +1450,7 @@ impl App {
     /// the revealed numbers (HNT-7, UND-9).
     fn after_history_change(&mut self, o: Outcome) {
         if o.changed() {
-            self.ui.revealed = CellSet::default();
+            self.ui.highlight = self.ui.highlight.without_reveal();
         }
         self.after_game_change(o);
     }
@@ -1418,7 +1467,7 @@ impl App {
             // that completes the puzzle removes all of them and closes the panel
             // (`after_game_change`).
             Hint::Revealed(cell, o) => {
-                self.ui.revealed.insert(cell);
+                self.ui.highlight = self.ui.highlight.with_revealed(cell);
                 self.after_game_change(o);
             }
         }
@@ -1490,7 +1539,7 @@ impl App {
     /// A different screen shows, or the game screen shows again: the menu closes, and the "?", the x,
     /// the highlight of a digit and the ink go. The highlight of the revealed numbers stays (HNT-7).
     fn leave_game(&mut self) {
-        self.ui = GameUi { revealed: self.ui.revealed, ..GameUi::closed(&self.settings) };
+        self.ui = GameUi { highlight: self.ui.highlight.without_number(), ..GameUi::closed(&self.settings) };
         self.live_stroke = None;
         self.toolbar_ignored_until = None;
         self.cancel_gestures();
@@ -1635,7 +1684,7 @@ impl App {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         let g = &self.game;
         (self.screen, g.value, g.marks, g.given, g.undo.len(), g.redo.len(), g.completed, &g.checkpoints).hash(&mut h);
-        (g.hints, g.incorrect_shown, self.ui.revealed).hash(&mut h);
+        (g.hints, g.incorrect_shown).hash(&mut h);
         if g.completed {
             g.seconds().hash(&mut h);
         }
@@ -1927,21 +1976,21 @@ mod hint_tests {
         assert_eq!(cells().filter(|&cell| app.game.value_at(cell) != before.value_at(cell)).count(), 1);
         assert_eq!(app.ui.menu.panel(), Some(Panel::Hint), "the panel stays open");
         tap(&mut app, row, 3000);
-        assert_eq!((app.game.hints, app.ui.revealed.iter().count()), (2, 2), "the two revealed cells have the highlight");
+        assert_eq!((app.game.hints, app.ui.highlight.revealed().iter().count()), (2, 2), "the two revealed cells have the highlight");
         // A different screen and the return do not remove the highlight. (The first tap on the
         // button only closes the panel, NAV-12.)
         tap(&mut app, layout::icon_center(Button::Statistics), 4000);
         tap(&mut app, layout::icon_center(Button::Statistics), 4200);
         assert_eq!(app.screen, Screen::Statistics);
         tap(&mut app, center(layout::back_button()), 5000);
-        assert_eq!(app.ui.revealed.iter().count(), 2);
+        assert_eq!(app.ui.highlight.revealed().iter().count(), 2);
         // The first pen press on the board only closes a panel. The next press removes the highlight.
         tap(&mut app, lightbulb, 6000);
         let empty = first_empty(&app.game);
         pen(&mut app, empty, 7000);
-        assert_eq!((app.ui.menu.panel(), app.ui.revealed.iter().count()), (None, 2));
+        assert_eq!((app.ui.menu.panel(), app.ui.highlight.revealed().iter().count()), (None, 2));
         pen(&mut app, empty, 8000);
-        assert!(app.ui.revealed.is_empty());
+        assert!(app.ui.highlight.revealed().is_empty());
         // The undo of a reveal does not decrease the count, and a reveal after it adds 1 again.
         let undo = layout::icon_center(Button::Undo);
         (0..app.game.undo.len()).for_each(|i| tap(&mut app, undo, 9000 + 100 * i as u64));
@@ -1951,7 +2000,7 @@ mod hint_tests {
         assert_eq!((app.game.hints, app.game.value_at(expected) != 0), (3, true));
         tap(&mut app, undo, 14_000);
         tap(&mut app, undo, 15_000);
-        assert!(app.ui.revealed.is_empty(), "an undo that changes the board removes the highlight");
+        assert!(app.ui.highlight.revealed().is_empty(), "an undo that changes the board removes the highlight");
     }
 
     #[test]
@@ -2001,7 +2050,7 @@ mod hint_tests {
             tap(&mut app, row, 2000 + 100 * u64::from(i));
         }
         assert!(app.game.completed && app.game.value == app.game.solution);
-        assert_eq!((app.game.hints, app.ui.menu.panel(), app.ui.revealed.is_empty()), (empty, None, true));
+        assert_eq!((app.game.hints, app.ui.menu.panel(), app.ui.highlight.revealed().is_empty()), (empty, None, true));
         assert_eq!(app.results.iter().map(|r| r.hints).collect::<Vec<_>>(), vec![u64::from(empty)]);
         // The gray lightbulb changes nothing.
         tap(&mut app, layout::icon_center(Button::Hint), 60_000);

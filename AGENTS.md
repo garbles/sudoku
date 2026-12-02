@@ -221,9 +221,10 @@ One Rust crate (`src/`). The app is an AppLoad external app with a qtfb framebuf
   (the reading of the ink at each pen lift, the puzzle of the next game, also while the result card shows). The result is a function
   of the key only, thus it is the same as a calculation at the time of need.
 - `app.rs`: screens, menu, panels, overlays, pen and touch input, the clock. No input or output.
-  `Panel::Hint` is the Hint panel (`Target::HintRow`, `request_hint`). `GameUi.revealed` (a
-  `CellSet`, not saved) holds the cells of the revealed numbers, which keep the highlight color
-  until the next action on the board.
+  `Panel::Hint` is the Hint panel (`Target::HintRow`, `request_hint`). `GameUi.highlight`
+  (`app::Highlight::{None, Number, Reveal}`, not saved) is the one highlight state: a highlighted
+  number, or the cells of the revealed numbers, which keep the highlight color until the next
+  action on the board.
 - `present.rs`: the output of the main loop: the drawing, the copy of the changes into the
   framebuffer and the ink updates. No input or output, thus the bench uses the same code. The
   frame of the presenter has a `render::FrameRecord`: a redraw of the game screen writes only the

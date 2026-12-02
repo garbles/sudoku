@@ -278,7 +278,7 @@ pub fn states() -> Vec<(&'static str, Setup)> {
         ("screen-in-progress.png", |a| a.game = sample_game()),
         ("screen-highlight.png", |a| {
             a.game = sample_game();
-            a.ui.highlight = Some(5)
+            a.ui.highlight = crate::app::Highlight::Number(5)
         }),
         ("screen-unrecognized.png", |a| {
             a.game = sample_game();

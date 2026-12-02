@@ -3,7 +3,7 @@
 //!
 //! Rules about a sequence of states (for example CLK-2 or UND-3) are in the tests.
 
-use crate::app::{average_hints_text, average_seconds, hint_count_text, App, Comparison, Menu, Panel, Screen, HAND_TOUCH_MS, MANUAL_PAGES, MAX_BUTTON_COUNT, RECOGNITION_PAUSE_MS, WRITING_IDLE_MS};
+use crate::app::{average_hints_text, average_seconds, hint_count_text, App, Comparison, Highlight, Menu, Panel, Screen, HAND_TOUCH_MS, MANUAL_PAGES, MAX_BUTTON_COUNT, RECOGNITION_PAUSE_MS, WRITING_IDLE_MS};
 use crate::game::{cells, mark_bit, Board, Change, Game, Group, HintState, MAX_CHECKPOINTS};
 use crate::generator::{count_solutions, is_valid_solution, partner, ModeRule, Version, MODES, MODE_RULES, VERSION};
 use crate::solver::TechniqueGroup;
@@ -261,8 +261,7 @@ fn check_hint(g: &Game) -> Result<(), String> {
 /// and does not clash, on a game in progress.
 fn check_revealed(app: &App) -> Result<(), String> {
     let g = &app.game;
-    ensure!(app.ui.revealed.is_empty() || !g.completed, "CMP-3", "a revealed number has the highlight on a complete game");
-    for cell @ (r, c) in app.ui.revealed.iter() {
+    for cell @ (r, c) in app.ui.highlight.revealed().iter() {
         ensure!(g.is_entry(cell), "HNT-7", "the revealed cell {cell:?} is not a number of the player");
         ensure!(g.value_at(cell) == g.solution[r as usize][c as usize], "HNT-7", "the revealed cell {cell:?} does not have the solution");
         ensure!(!g.is_clashing(cell), "HNT-7", "the revealed cell {cell:?} clashes");
@@ -652,11 +651,15 @@ pub fn check_app(app: &App) -> Result<(), String> {
     let ui = &app.ui;
     let g = &app.game;
 
-    if let Some(h) = ui.highlight {
+    if let Some(h) = ui.highlight.digit() {
         ensure!((1..=9).contains(&h), "HLT-2", "highlight {h}");
-        ensure!(!g.completed, "HLT-1", "highlight on a complete game");
-        // A highlight can show with the menu, a panel and waiting ink (HLT-4, HLT-9).
+        // A digit highlight can show with the menu, a panel and waiting ink (HLT-4, HLT-9). A reveal
+        // also shows on the other screens (HNT-7).
         ensure!(app.screen == Screen::Game, "HLT-4", "highlight on screen {:?}", app.screen);
+    }
+    ensure!(ui.highlight == Highlight::None || !g.completed, "CMP-3", "a highlight on a complete game");
+    if let Highlight::Reveal(s) = ui.highlight {
+        ensure!(!s.is_empty(), "HNT-14", "a reveal with no cell");
     }
     if let Some((cell, _)) = ui.question {
         ensure!(!g.is_filled(cell), "QST-1", "the ? is on a filled cell");
@@ -694,7 +697,7 @@ pub fn check_app(app: &App) -> Result<(), String> {
         ensure!(!g.completed && app.screen == Screen::Game, "INP-16", "writing timer on a complete game or a different screen");
     }
     if g.completed {
-        ensure!(ui.highlight.is_none() && ui.question.is_none() && ui.refused.is_none() && ui.pending_ink.is_none(), "CMP-3", "overlay on a complete game");
+        ensure!(ui.highlight == Highlight::None && ui.question.is_none() && ui.refused.is_none() && ui.pending_ink.is_none(), "CMP-3", "overlay on a complete game");
         ensure!(ui.menu.panel() != Some(Panel::Checkpoints), "CKP-9", "the Checkpoints panel is open on a complete game");
         ensure!(ui.menu.panel() != Some(Panel::Hint), "HNT-1", "the Hint panel is open on a complete game");
     }
@@ -753,7 +756,7 @@ pub fn check_app(app: &App) -> Result<(), String> {
         ensure!(app.screen == Screen::Statistics, "ANA-12", "the delete-all dialog on screen {:?}", app.screen);
     }
     if !app.settings.highlight_on {
-        ensure!(app.ui.highlight.is_none(), "HLT-6", "a highlight while highlights are off");
+        ensure!(app.ui.highlight.digit().is_none(), "HLT-6", "a highlight while highlights are off");
     }
     if l.confirm.is_some() {
         ensure!(app.screen == Screen::GamesList, "ANA-7", "the delete dialog on screen {:?}", app.screen);

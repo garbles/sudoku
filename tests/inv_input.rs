@@ -9,8 +9,8 @@
 mod common;
 
 use common::*;
-use sudoku::app::{new_game, App, Input, Menu, Panel, Screen, Tool, HAND_TOUCH_MS, MAX_CLOCK_GAP_MS, OVERLAY_MS, RECOGNITION_PAUSE_MS, WRITING_IDLE_MS};
-use sudoku::game::{cells, mark_bit, Cell, Change, Game, Marks};
+use sudoku::app::{new_game, App, Highlight, Input, Menu, Panel, Screen, Tool, HAND_TOUCH_MS, MAX_CLOCK_GAP_MS, OVERLAY_MS, RECOGNITION_PAUSE_MS, WRITING_IDLE_MS};
+use sudoku::game::{cells, mark_bit, Cell, CellSet, Change, Game, Marks};
 use sudoku::launch::Launch;
 use sudoku::layout::{self, Button};
 use sudoku::settings::{Color, Section, Settings, Switch};
@@ -361,7 +361,7 @@ fn a_tap_on_an_entry_changes_only_the_highlight() {
         d.tap_micro(cell, digit);
         assert_eq!(state(&d), before, "INP-4: tap on micro-cell {digit}");
         // HLT-3: the same digit removes the highlight, else the highlight is the digit of the cell.
-        let expected = if h == Some(v) { None } else { Some(v) };
+        let expected = if h.digit() == Some(v) { Highlight::None } else { Highlight::Number(v) };
         assert_eq!(d.app.ui.highlight, expected);
         check(&d);
     }
@@ -792,7 +792,7 @@ fn two_numbers(g: &Game) -> ((Cell, u8), (Cell, u8)) {
 fn highlight_number(d: &mut Driver, cell: Cell) -> u8 {
     let v = d.app.game.value_at(cell);
     d.tap_micro(cell, 5);
-    assert_eq!(d.app.ui.highlight, Some(v), "the fixture has the highlight");
+    assert_eq!(d.app.ui.highlight, Highlight::Number(v), "the fixture has the highlight");
     v
 }
 
@@ -866,58 +866,58 @@ fn a_tap_removes_or_moves_a_highlight_only_at_the_pen_lift() {
         // No highlight: the lift makes it, the press does not.
         let (x, y) = micro_center(a, 3);
         d.send(Input::PenDown { x, y, tool: Tool::Pen });
-        assert_eq!(d.app.ui.highlight, None, "HLT-9: {what}");
+        assert_eq!(d.app.ui.highlight, Highlight::None, "HLT-9: {what}");
         d.send(Input::PenUp { x, y });
-        assert_eq!(d.app.ui.highlight, Some(v), "HLT-3: {what}");
+        assert_eq!(d.app.ui.highlight, Highlight::Number(v), "HLT-3: {what}");
 
         // A different number.
         let (x, y) = micro_center(b, 7);
         d.send(Input::PenDown { x, y, tool: Tool::Pen });
-        assert_eq!(d.app.ui.highlight, Some(v), "HLT-9: {what}: the press on a different number");
+        assert_eq!(d.app.ui.highlight, Highlight::Number(v), "HLT-9: {what}: the press on a different number");
         d.send(Input::PenUp { x, y });
-        assert_eq!(d.app.ui.highlight, Some(w), "HLT-3: {what}: the highlight moves");
+        assert_eq!(d.app.ui.highlight, Highlight::Number(w), "HLT-3: {what}: the highlight moves");
 
         // The same number, on a different cell with the same digit if the board has one.
         let same = cells().find(|&c| c != b && d.app.game.value_at(c) == w).unwrap_or(b);
         let (x, y) = micro_center(same, 1);
         d.send(Input::PenDown { x, y, tool: Tool::Pen });
-        assert_eq!(d.app.ui.highlight, Some(w), "HLT-9: {what}: the press on the same number");
+        assert_eq!(d.app.ui.highlight, Highlight::Number(w), "HLT-9: {what}: the press on the same number");
         d.send(Input::PenUp { x, y });
-        assert_eq!(d.app.ui.highlight, None, "HLT-3: {what}: the same digit removes the highlight");
+        assert_eq!(d.app.ui.highlight, Highlight::None, "HLT-3: {what}: the same digit removes the highlight");
 
         // An empty cell: the mark at the lift, and the highlight stays.
         highlight_number(&mut d, a);
         let (cell, mark) = free_spot(&d);
         let (x, y) = micro_center(cell, mark);
         d.send(Input::PenDown { x, y, tool: Tool::Pen });
-        assert_eq!((d.app.ui.highlight, d.app.game.marks_at(cell)), (Some(v), 0), "HLT-9: {what}: the press on an empty cell");
+        assert_eq!((d.app.ui.highlight, d.app.game.marks_at(cell)), (Highlight::Number(v), 0), "HLT-9: {what}: the press on an empty cell");
         d.send(Input::PenUp { x, y });
-        assert_eq!((d.app.ui.highlight, d.app.game.marks_at(cell)), (Some(v), mark_bit(mark)), "HLT-2: {what}: the mark keeps the highlight");
+        assert_eq!((d.app.ui.highlight, d.app.game.marks_at(cell)), (Highlight::Number(v), mark_bit(mark)), "HLT-2: {what}: the mark keeps the highlight");
         // The removal of the mark also keeps it.
         d.tap_micro(cell, mark);
-        assert_eq!((d.app.ui.highlight, d.app.game.marks_at(cell)), (Some(v), 0), "HLT-2: {what}: the removal of the mark keeps the highlight");
+        assert_eq!((d.app.ui.highlight, d.app.game.marks_at(cell)), (Highlight::Number(v), 0), "HLT-2: {what}: the removal of the mark keeps the highlight");
 
         // An empty cell: the x at the lift, and the highlight stays (MRK-12: any value of `highlight`).
         let (cell, digit) = refused_pair(&d.app.game);
         let (x, y) = micro_center(cell, digit);
         d.send(Input::PenDown { x, y, tool: Tool::Pen });
-        assert_eq!((d.app.ui.highlight, d.app.ui.refused), (Some(v), None), "HLT-9: {what}: the press of a refused tap");
+        assert_eq!((d.app.ui.highlight, d.app.ui.refused), (Highlight::Number(v), None), "HLT-9: {what}: the press of a refused tap");
         d.send(Input::PenUp { x, y });
-        assert_eq!(d.app.ui.highlight, Some(v), "HLT-2, MRK-12: {what}: the x keeps the highlight");
+        assert_eq!(d.app.ui.highlight, Highlight::Number(v), "HLT-2, MRK-12: {what}: the x keeps the highlight");
         assert_eq!(d.app.ui.refused, Some((cell, digit, d.now)), "MRK-10: {what}");
         check(&d);
         // The x goes after its time, and the highlight stays (MRK-15, HLT-7).
         d.wait(OVERLAY_MS);
-        assert_eq!((d.app.ui.refused, d.app.ui.highlight), (None, Some(v)), "MRK-15, HLT-7: {what}");
+        assert_eq!((d.app.ui.refused, d.app.ui.highlight), (None, Highlight::Number(v)), "MRK-15, HLT-7: {what}");
         // A press on the number v removes the x, and the lift removes the highlight (HLT-3).
         let (cell, digit) = refused_pair(&d.app.game);
         d.tap_micro(cell, digit);
-        assert_eq!(d.app.ui.highlight, Some(v), "HLT-2: {what}: a second x");
+        assert_eq!(d.app.ui.highlight, Highlight::Number(v), "HLT-2: {what}: a second x");
         let (x, y) = micro_center(a, 5);
         d.send(Input::PenDown { x, y, tool: Tool::Pen });
-        assert_eq!((d.app.ui.refused, d.app.ui.highlight), (None, Some(v)), "MRK-15, HLT-9: {what}: the press removes only the x");
+        assert_eq!((d.app.ui.refused, d.app.ui.highlight), (None, Highlight::Number(v)), "MRK-15, HLT-9: {what}: the press removes only the x");
         d.send(Input::PenUp { x, y });
-        assert_eq!(d.app.ui.highlight, None, "HLT-3: {what}");
+        assert_eq!(d.app.ui.highlight, Highlight::None, "HLT-3: {what}");
         check(&d);
     }
 }
@@ -936,10 +936,10 @@ fn a_stroke_from_a_filled_cell_keeps_a_highlight() {
         assert!(d.app.game.is_entry(e[0]), "the fixture has an entry");
         d.wait(WRITING_IDLE_MS);
         for from in [e[0], given_cell(&d.app.game)] {
-            if d.app.ui.highlight.is_some() {
+            if d.app.ui.highlight.digit().is_some() {
                 // HLT-3: remove the highlight of the previous cell.
                 let h = d.app.ui.highlight;
-                d.tap_micro(cells().find(|&c| d.app.game.is_filled(c) && Some(d.app.game.value_at(c)) == h).unwrap(), 5);
+                d.tap_micro(cells().find(|&c| d.app.game.is_filled(c) && Some(d.app.game.value_at(c)) == h.digit()).unwrap(), 5);
             }
             let v = highlight_number(&mut d, from);
             let before = state(&d);
@@ -947,17 +947,17 @@ fn a_stroke_from_a_filled_cell_keeps_a_highlight() {
             let (x1, y1) = micro_center(e[1], 9);
             d.send(Input::PenDown { x: x0, y: y0, tool: Tool::Pen });
             d.send(Input::PenMove { x: (x0 + x1) / 2.0, y: (y0 + y1) / 2.0 });
-            assert_eq!(d.app.ui.highlight, Some(v), "HLT-9: {what}: the highlight stays until the lift");
+            assert_eq!(d.app.ui.highlight, Highlight::Number(v), "HLT-9: {what}: the highlight stays until the lift");
             d.app.redraw = false;
             d.send(Input::PenUp { x: x1, y: y1 });
-            assert_eq!(d.app.ui.highlight, Some(v), "HLT-2, INP-7: {what}: the lift of the stroke keeps the highlight");
+            assert_eq!(d.app.ui.highlight, Highlight::Number(v), "HLT-2, INP-7: {what}: the lift of the stroke keeps the highlight");
             assert!(!d.app.redraw, "INP-7: {what}: the stroke changes nothing");
             assert_eq!(state(&d), before, "INP-7: {what}");
             assert!(d.app.ui.pending_ink.is_none() && d.app.live_stroke.is_none(), "INP-22: {what}");
             assert!(d.app.is_writing(), "INP-16: {what}: a stroke on the board starts the timer");
             d.wait(WRITING_IDLE_MS);
             assert!(!d.app.is_writing(), "INP-16: {what}: the timer ends after 1 s");
-            assert_eq!(d.app.ui.highlight, Some(v), "HLT-7: {what}: after the timer");
+            assert_eq!(d.app.ui.highlight, Highlight::Number(v), "HLT-7: {what}: after the timer");
             check(&d);
         }
     }
@@ -980,7 +980,7 @@ fn a_read_of_waiting_ink_keeps_a_highlight_by_any_cause() {
             d.button(Button::Menu);
             let v = highlight_number(&mut d, given);
             let read_ok = |d: &Driver, cell: Cell, why: &str| {
-                assert_eq!(d.app.ui.highlight, Some(v), "HLT-2: {what}: {why}: the read keeps the highlight");
+                assert_eq!(d.app.ui.highlight, Highlight::Number(v), "HLT-2: {what}: {why}: the read keeps the highlight");
                 assert!(d.app.ui.pending_ink.is_none(), "INP-5: {what}: {why}");
                 assert_eq!(d.app.game.value_at(cell) != 0, number, "INP-5: {what}: {why}: the value");
                 assert_eq!(d.app.ui.question.is_some_and(|q| q.0 == cell), !number, "QST-1: {what}: {why}: the \"?\"");
@@ -991,9 +991,9 @@ fn a_read_of_waiting_ink_keeps_a_highlight_by_any_cause() {
             let e = empty_cells(&d);
             let ink = ink_of(&d, e[0]);
             d.write_strokes(&ink);
-            assert_eq!(d.app.ui.highlight, Some(v), "HLT-9: {what}: the highlight stays with the ink");
+            assert_eq!(d.app.ui.highlight, Highlight::Number(v), "HLT-9: {what}: the highlight stays with the ink");
             d.wait(RECOGNITION_PAUSE_MS - 1);
-            assert_eq!(d.app.ui.highlight, Some(v), "INP-5: {what}: 1 ms before the end of the pause");
+            assert_eq!(d.app.ui.highlight, Highlight::Number(v), "INP-5: {what}: 1 ms before the end of the pause");
             assert!(d.app.ui.pending_ink.is_some(), "INP-5: {what}");
             d.wait(1);
             read_ok(&d, e[0], "the pause");
@@ -1007,7 +1007,7 @@ fn a_read_of_waiting_ink_keeps_a_highlight_by_any_cause() {
             d.send(Input::PenDown { x, y, tool: Tool::Pen });
             read_ok(&d, e[0], "a pen press in a different cell");
             d.send(Input::PenUp { x, y });
-            assert_eq!(d.app.ui.highlight, Some(v), "HLT-2: {what}: the lift on an empty cell");
+            assert_eq!(d.app.ui.highlight, Highlight::Number(v), "HLT-2: {what}: the lift on an empty cell");
             d.wait(OVERLAY_MS);
 
             // A pen press off the board, on no control.
@@ -1018,7 +1018,7 @@ fn a_read_of_waiting_ink_keeps_a_highlight_by_any_cause() {
             d.send(Input::PenDown { x, y, tool: Tool::Pen });
             read_ok(&d, e[0], "a pen press off the board");
             d.send(Input::PenUp { x, y });
-            assert_eq!(d.app.ui.highlight, Some(v), "HLT-7: {what}: the lift off the board");
+            assert_eq!(d.app.ui.highlight, Highlight::Number(v), "HLT-7: {what}: the lift off the board");
             d.wait(OVERLAY_MS);
 
             // A pen press on a control: the number at the press, the action at the release.
@@ -1031,7 +1031,7 @@ fn a_read_of_waiting_ink_keeps_a_highlight_by_any_cause() {
             assert_eq!(d.app.ui.menu.panel(), None, "HLT-9: {what}: the action comes at the release");
             d.send(Input::PenUp { x, y });
             assert_eq!(d.app.ui.menu.panel(), Some(Panel::Colors), "{what}");
-            assert_eq!(d.app.ui.highlight, Some(v), "HLT-7: {what}: the panel keeps the highlight");
+            assert_eq!(d.app.ui.highlight, Highlight::Number(v), "HLT-7: {what}: the panel keeps the highlight");
             d.button(Button::Colors);
             d.wait(OVERLAY_MS);
 
@@ -1041,7 +1041,7 @@ fn a_read_of_waiting_ink_keeps_a_highlight_by_any_cause() {
             d.write_strokes(&ink);
             let (x, y) = button_center(Button::Colors);
             d.send(Input::TouchDown { id: 1, x, y });
-            assert_eq!(d.app.ui.highlight, Some(v), "INP-21: {what}: the finger press");
+            assert_eq!(d.app.ui.highlight, Highlight::Number(v), "INP-21: {what}: the finger press");
             assert!(d.app.ui.pending_ink.is_some(), "INP-21: {what}: the finger press");
             d.send(Input::TouchUp { id: 1, x, y });
             read_ok(&d, e[0], "the release of a control");
@@ -1065,19 +1065,19 @@ fn a_tap_on_a_number_with_ink_in_a_different_cell_uses_the_highlight_at_the_pres
         d.write_strokes(&scribble_ink(e[0]));
         let (x, y) = micro_center(a, 5);
         d.send(Input::PenDown { x, y, tool: Tool::Pen });
-        assert_eq!(d.app.ui.highlight, Some(v), "HLT-2, HLT-9: {what}: the read at the press keeps v");
+        assert_eq!(d.app.ui.highlight, Highlight::Number(v), "HLT-2, HLT-9: {what}: the read at the press keeps v");
         assert_eq!(d.app.ui.question.map(|q| q.0), Some(e[0]), "INP-12: {what}");
         d.send(Input::PenUp { x, y });
-        assert_eq!(d.app.ui.highlight, None, "HLT-3, HLT-9: {what}: a tap on v gives no highlight");
+        assert_eq!(d.app.ui.highlight, Highlight::None, "HLT-3, HLT-9: {what}: a tap on v gives no highlight");
         d.wait(OVERLAY_MS);
 
         highlight_number(&mut d, a);
         d.write_strokes(&scribble_ink(e[0]));
         let (x, y) = micro_center(b, 5);
         d.send(Input::PenDown { x, y, tool: Tool::Pen });
-        assert_eq!(d.app.ui.highlight, Some(v), "HLT-2, HLT-9: {what}: the read at the press keeps v");
+        assert_eq!(d.app.ui.highlight, Highlight::Number(v), "HLT-2, HLT-9: {what}: the read at the press keeps v");
         d.send(Input::PenUp { x, y });
-        assert_eq!(d.app.ui.highlight, Some(w), "HLT-3, HLT-9: {what}: a tap on w gives w");
+        assert_eq!(d.app.ui.highlight, Highlight::Number(w), "HLT-3, HLT-9: {what}: a tap on w gives w");
         assert_eq!(d.app.ui.question.map(|q| q.0), Some(e[0]), "HLT-9: {what}: the \"?\" shows with w");
         assert_ne!(v, w);
         check(&d);
@@ -1089,9 +1089,9 @@ fn a_tap_on_a_number_with_ink_in_a_different_cell_uses_the_highlight_at_the_pres
             d.write_strokes(&digit_ink(cell, w));
             let (x, y) = micro_center(b, 5);
             d.send(Input::PenDown { x, y, tool: Tool::Pen });
-            assert_eq!((d.app.game.value_at(cell), d.app.ui.highlight), (w, Some(w)), "INP-12, HLT-2: {what}: the number w");
+            assert_eq!((d.app.game.value_at(cell), d.app.ui.highlight), (w, Highlight::Number(w)), "INP-12, HLT-2: {what}: the number w");
             d.send(Input::PenUp { x, y });
-            assert_eq!(d.app.ui.highlight, None, "HLT-3: {what}: a tap on w gives no highlight");
+            assert_eq!(d.app.ui.highlight, Highlight::None, "HLT-3: {what}: a tap on w gives no highlight");
             check(&d);
         }
     }
@@ -1112,11 +1112,11 @@ fn a_new_game_a_completed_puzzle_and_the_update_dialog_remove_a_highlight() {
         d.button(Button::Menu);
         highlight_number(&mut d, given);
         d.button(Button::NewGame);
-        assert!(d.app.ui.highlight.is_some(), "HLT-4: {what}: the New game panel keeps the highlight");
+        assert!(d.app.ui.highlight.digit().is_some(), "HLT-4: {what}: the New game panel keeps the highlight");
         let seed = d.app.game.seed;
         d.finger_tap(layout::ng_panel().x0 as f32 + 100.0, (layout::tb_bottom_y() + 56) as f32);
         assert_ne!(d.app.game.seed, seed, "{what}: a new game");
-        assert_eq!(d.app.ui.highlight, None, "HLT-2: {what}: a new game");
+        assert_eq!(d.app.ui.highlight, Highlight::None, "HLT-2: {what}: a new game");
 
         let mut d = Driver::new(606);
         let given = given_cell(&d.app.game);
@@ -1129,16 +1129,16 @@ fn a_new_game_a_completed_puzzle_and_the_update_dialog_remove_a_highlight() {
         }
         let ink = digit_ink(last, solution_at(&d.app.game, last));
         d.write_strokes(&ink);
-        assert!(d.app.ui.highlight.is_some(), "HLT-9: {what}: the highlight stays with the ink");
+        assert!(d.app.ui.highlight.digit().is_some(), "HLT-9: {what}: the highlight stays with the ink");
         d.wait(d.app.pause_ms);
         assert!(d.app.game.completed, "{what}: the read completes the puzzle");
-        assert_eq!(d.app.ui.highlight, None, "HLT-1, CMP-3: {what}");
+        assert_eq!(d.app.ui.highlight, Highlight::None, "HLT-1, CMP-3: {what}");
         // CMP-3, INP-16: a tap and a stroke on a complete game change nothing, and no timer runs.
         let (x, y) = micro_center(given, 5);
         d.pen_tap(x, y);
-        assert_eq!(d.app.ui.highlight, None, "CMP-3: {what}: a tap on a complete game");
+        assert_eq!(d.app.ui.highlight, Highlight::None, "CMP-3: {what}: a tap on a complete game");
         pen_stroke(&mut d, Tool::Pen, (x, y), micro_center(last, 5));
-        assert_eq!(d.app.ui.highlight, None, "CMP-3: {what}: a stroke on a complete game");
+        assert_eq!(d.app.ui.highlight, Highlight::None, "CMP-3: {what}: a stroke on a complete game");
         assert!(!d.app.is_writing() && d.app.live_stroke.is_none() && d.app.ui.pending_ink.is_none(), "CMP-3, INP-16: {what}");
         assert_eq!(d.app.next_deadline(), None, "INP-16: {what}: a timer runs on a complete game");
         check(&d);
@@ -1147,16 +1147,16 @@ fn a_new_game_a_completed_puzzle_and_the_update_dialog_remove_a_highlight() {
         let given = given_cell(&d.app.game);
         let v = highlight_number(&mut d, given);
         show_update_dialog(&mut d);
-        assert_eq!(d.app.ui.highlight, None, "HLT-2 items 2 and 4: {what}: the restart with the dialog");
+        assert_eq!(d.app.ui.highlight, Highlight::None, "HLT-2 items 2 and 4: {what}: the restart with the dialog");
         d.tap_micro(given, 5);
-        assert_eq!(d.app.ui.highlight, None, "UPD-10: {what}: a tap under the dialog");
+        assert_eq!(d.app.ui.highlight, Highlight::None, "UPD-10: {what}: a tap under the dialog");
         let (x, y) = pixel_center(layout::dialog_cancel());
         d.finger_tap(x, y);
         assert!(!d.app.update.dialog_shown(), "{what}: Later");
-        assert_eq!(d.app.ui.highlight, None, "HLT-2: {what}: no highlight after Later");
+        assert_eq!(d.app.ui.highlight, Highlight::None, "HLT-2: {what}: no highlight after Later");
         // After the dialog, a tap makes a highlight again.
         d.tap_micro(given, 5);
-        assert_eq!(d.app.ui.highlight, Some(v), "HLT-3: {what}");
+        assert_eq!(d.app.ui.highlight, Highlight::Number(v), "HLT-3: {what}");
     }
 }
 
@@ -1182,7 +1182,7 @@ fn the_restart_dialog_shows_only_at_the_first_start_while_the_update_is_not_comp
                 }
                 d.tap_micro(cell, digit);
                 assert!(d.app.ui.refused.is_some(), "{what}: the fixture has the x");
-                assert_eq!(d.app.ui.highlight.is_some(), shown, "HLT-2: {what}: the x keeps the highlight");
+                assert_eq!(d.app.ui.highlight.digit().is_some(), shown, "HLT-2: {what}: the x keeps the highlight");
                 d.app.settings.restart_dialog_shown = shown;
                 restart_in(&mut d, launch);
                 check(&d);
@@ -1195,7 +1195,7 @@ fn the_restart_dialog_shows_only_at_the_first_start_while_the_update_is_not_comp
                 assert_eq!(d.app.settings.restart_dialog_shown, saved, "UPD-10, UPD-13: {what}: the saved value");
                 assert_eq!(d.app.settings_dirty, saved != shown, "UPD-10, UPD-13: {what}: the app saves only a change");
                 assert_eq!(d.app.update.restart_needed(), launch.restart_needed(), "UPD-10: {what}: restart_needed");
-                assert_eq!((d.app.ui.highlight, d.app.ui.refused, d.app.ui.question), (None, None, None), "HLT-2 item 2, MRK-15: {what}");
+                assert_eq!((d.app.ui.highlight, d.app.ui.refused, d.app.ui.question), (Highlight::None, None, None), "HLT-2 item 2, MRK-15: {what}");
                 if !dialog {
                     continue;
                 }
@@ -1239,11 +1239,11 @@ fn leaving_the_board_removes_a_highlight_and_it_does_not_come_back() {
             highlight_number(&mut d, given);
             d.button(button);
             assert_ne!(d.app.screen, Screen::Game, "{what}");
-            assert_eq!(d.app.ui.highlight, None, "HLT-4: {what}");
+            assert_eq!(d.app.ui.highlight, Highlight::None, "HLT-4: {what}");
             let (x, y) = pixel_center(layout::back_button());
             d.finger_tap(x, y);
             assert_eq!(d.app.screen, Screen::Game, "{what}");
-            assert_eq!(d.app.ui.highlight, None, "HLT-4: {what}: the highlight does not come back");
+            assert_eq!(d.app.ui.highlight, Highlight::None, "HLT-4: {what}: the highlight does not come back");
             check(&d);
         }
     }
@@ -1266,21 +1266,21 @@ fn turning_off_the_switch_removes_a_highlight_and_a_tap_then_makes_none() {
             let (x, y) = switch_point(s);
             for _ in 0..2 {
                 d.finger_tap(x, y);
-                assert_eq!(d.app.ui.highlight, Some(v), "HLT-7, NAV-14: {what}: the switch {s:?}");
+                assert_eq!(d.app.ui.highlight, Highlight::Number(v), "HLT-7, NAV-14: {what}: the switch {s:?}");
             }
         }
         let (x, y) = switch_point(Switch::HighlightNumbers);
         d.app.redraw = false;
         d.send(Input::TouchDown { id: 1, x, y });
-        assert_eq!(d.app.ui.highlight, Some(v), "HLT-6: {what}: the press");
+        assert_eq!(d.app.ui.highlight, Highlight::Number(v), "HLT-6: {what}: the press");
         d.send(Input::TouchUp { id: 1, x, y });
-        assert_eq!(d.app.ui.highlight, None, "HLT-6: {what}: the release");
+        assert_eq!(d.app.ui.highlight, Highlight::None, "HLT-6: {what}: the release");
         assert!(d.app.redraw, "HLT-6: {what}: the redraw");
         assert!(!d.app.settings.highlight_on, "{what}");
         assert_eq!(d.app.ui.menu.panel(), Some(Panel::Settings), "HLT-6, NAV-14: {what}: the panel stays open");
         // The switch on: no highlight comes back.
         d.finger_tap(x, y);
-        assert_eq!(d.app.ui.highlight, None, "HLT-6: {what}: the switch on again");
+        assert_eq!(d.app.ui.highlight, Highlight::None, "HLT-6: {what}: the switch on again");
         d.finger_tap(x, y);
         d.button(Button::Settings);
 
@@ -1289,14 +1289,14 @@ fn turning_off_the_switch_removes_a_highlight_and_a_tap_then_makes_none() {
         d.tap_micro(cell, digit);
         assert!(d.app.ui.refused.is_some(), "{what}: the fixture has the x");
         d.tap_micro(given, 5);
-        assert_eq!(d.app.ui.highlight, None, "HLT-6: {what}");
+        assert_eq!(d.app.ui.highlight, Highlight::None, "HLT-6: {what}");
         assert_eq!(d.app.ui.refused, None, "MRK-15: {what}");
         let e = empty_cells(&d);
         d.write_strokes(&scribble_ink(e[0]));
         d.wait(d.app.pause_ms);
         assert!(d.app.ui.question.is_some(), "{what}: the fixture has the \"?\"");
         d.tap_micro(given, 5);
-        assert_eq!(d.app.ui.highlight, None, "HLT-6: {what}");
+        assert_eq!(d.app.ui.highlight, Highlight::None, "HLT-6: {what}");
         assert_eq!(d.app.ui.question, None, "QST-4: {what}");
         check(&d);
     }
@@ -1317,7 +1317,7 @@ fn no_other_input_changes_a_highlight() {
         d.write(e[0], solution_at(&d.app.game, e[0]));
         let v = highlight_number(&mut d, given);
         let keep = |d: &Driver, why: &str| {
-            assert_eq!(d.app.ui.highlight, Some(v), "HLT-7: {what}: {why}");
+            assert_eq!(d.app.ui.highlight, Highlight::Number(v), "HLT-7: {what}: {why}");
             check(d);
         };
 
@@ -1502,28 +1502,28 @@ fn a_highlight_stays_when_undo_removes_the_last_number_of_its_digit() {
         d.write(cell, digit);
         assert_eq!(d.app.game.value_at(cell), digit, "the fixture has the entry");
         d.tap_micro(cell, 5);
-        assert_eq!(d.app.ui.highlight, Some(digit), "HLT-3: {what}");
+        assert_eq!(d.app.ui.highlight, Highlight::Number(digit), "HLT-3: {what}");
         d.button(Button::Menu);
 
         d.button(Button::Undo);
         assert!(cells().all(|c| d.app.game.value_at(c) != digit), "{what}: no cell has the digit");
-        assert_eq!(d.app.ui.highlight, Some(digit), "HLT-8: {what}: Undo");
+        assert_eq!(d.app.ui.highlight, Highlight::Number(digit), "HLT-8: {what}: Undo");
         check(&d);
         d.button(Button::Redo);
-        assert_eq!(d.app.ui.highlight, Some(digit), "HLT-8: {what}: Redo");
+        assert_eq!(d.app.ui.highlight, Highlight::Number(digit), "HLT-8: {what}: Redo");
         d.button(Button::Undo);
 
         // The digit comes back by Redo: a tap on it removes the highlight.
         d.button(Button::Redo);
         assert_eq!(d.app.game.value_at(cell), digit, "{what}: the digit is back");
-        assert_eq!(d.app.ui.highlight, Some(digit), "HLT-8: {what}: the highlight shows again");
+        assert_eq!(d.app.ui.highlight, Highlight::Number(digit), "HLT-8: {what}: the highlight shows again");
         d.tap_micro(cell, 2);
-        assert_eq!(d.app.ui.highlight, None, "HLT-8, HLT-3: {what}: the tap on the digit");
+        assert_eq!(d.app.ui.highlight, Highlight::None, "HLT-8, HLT-3: {what}: the tap on the digit");
         check(&d);
 
         // Restore: a checkpoint with no entry of the digit. The highlight stays with no cell.
         d.tap_micro(cell, 2);
-        assert_eq!(d.app.ui.highlight, Some(digit), "{what}");
+        assert_eq!(d.app.ui.highlight, Highlight::Number(digit), "{what}");
         d.button(Button::Undo);
         d.button(Button::Checkpoints);
         let (x, y) = exact_center(layout::ckp_save_row());
@@ -1536,7 +1536,7 @@ fn a_highlight_stays_when_undo_removes_the_last_number_of_its_digit() {
         let (x, y) = exact_center(layout::ckp_button(0));
         d.finger_tap(x, y);
         assert!(cells().all(|c| d.app.game.value_at(c) != digit), "{what}: the Restore removes the digit");
-        assert_eq!(d.app.ui.highlight, Some(digit), "HLT-8: {what}: Restore");
+        assert_eq!(d.app.ui.highlight, Highlight::Number(digit), "HLT-8: {what}: Restore");
         check(&d);
     }
 }
@@ -1852,10 +1852,10 @@ fn a_finger_redo_that_fills_the_cell_of_the_touch_stops_the_pen_area_and_the_ink
                 assert!(d.app.writing_stroke().is_none(), "INP-22: {what}: the area on a filled cell");
                 assert!(d.app.ui.pending_ink.is_none(), "INP-22: {what}");
                 d.send(Input::PenUp { x: x + 120.0, y: y + 120.0 });
-                assert_eq!(d.app.ui.highlight, None, "{what}: the stroke is not a tap");
+                assert_eq!(d.app.ui.highlight, Highlight::None, "{what}: the stroke is not a tap");
             } else {
                 d.send(Input::PenUp { x, y });
-                assert_eq!(d.app.ui.highlight, Some(v), "HLT-3: {what}: the tap is on a number now");
+                assert_eq!(d.app.ui.highlight, Highlight::Number(v), "HLT-3: {what}: the tap is on a number now");
             }
             assert!(d.app.live_stroke.is_none() && d.app.ui.pending_ink.is_none(), "INP-22: {what}");
             check(&d);
@@ -2282,11 +2282,12 @@ fn the_lightbulb_is_ignored_shortly_after_back() {
 
 #[test]
 fn only_the_listed_input_removes_the_highlight_of_the_revealed_numbers() {
-    // HNT-7, HLT-6, NAV-11, NAV-12, PER-2: a request adds a cell. The menu, the panels and their
-    // options, the switches, a finger, the screens and the return, a turn, a suspension, a save and a
-    // delete of a checkpoint, and a press that only closes a panel keep `revealed`. A pen or eraser press
-    // on the board with no panel, a number read from ink, an undo, a redo or a Restore that changes the
-    // board, a new game, completion and a start of the app set `revealed = ∅`.
+    // HNT-7, HNT-14, HLT-4, HLT-6, INP-7, NAV-11, NAV-12, PER-2: a request adds a cell. The menu, the
+    // panels and their options, the switches (also "Highlight numbers" off), a finger, the screens and
+    // the return, a turn, a suspension, a save and a delete of a checkpoint, and a press that only closes
+    // a panel keep Reveal. A pen or eraser press on the board with no panel (also a stroke from a filled
+    // cell), a number read from ink, an undo, a redo or a Restore that changes the board, a new game,
+    // completion and a start of the app remove Reveal.
     for (o, right_handed) in LAYOUTS {
         let _layout = InLayout::set(o, right_handed);
         let what = format!("{o:?}, right-handed {right_handed}");
@@ -2303,7 +2304,8 @@ fn only_the_listed_input_removes_the_highlight_of_the_revealed_numbers() {
         let mut want: Vec<Cell> = vec![a, b];
         want.sort_unstable();
         let keep = |d: &Driver, why: &str| {
-            let mut got: Vec<Cell> = d.app.ui.revealed.iter().collect();
+            assert_eq!(d.app.ui.highlight.digit(), None, "HNT-14: {what}: {why}: a digit highlight with the reveal");
+            let mut got: Vec<Cell> = d.app.ui.highlight.revealed().iter().collect();
             got.sort_unstable();
             assert_eq!(got, want, "HNT-7: {what}: {why} changed revealed");
             check(d);
@@ -2406,50 +2408,348 @@ fn only_the_listed_input_removes_the_highlight_of_the_revealed_numbers() {
         d.button(Button::Undo);
         keep(&d, "a tap on Undo that only closes the panel");
 
-        // Each item of the list removes all revealed cells together.
+        // Each item of the list removes all revealed cells together. Each remover gives the value of
+        // `highlight` that HNT-7 gives after it: a tap on a number gives Number(v) (HLT-3), the others
+        // give None (also when a digit highlight was there before the reveal, HNT-14).
         // A redo after a reveal is not possible: a reveal empties `redo` (UND-1), and an undo after it
         // removes the revealed cells.
-        let removers: [(&str, fn(&mut Driver)); 7] = [
-            ("a pen press on the board", |d| {
+        let removers: [(&str, fn(&mut Driver) -> Highlight); 8] = [
+            ("a pen tap on a number", |d| {
                 d.button(Button::Menu);
                 let g = given_cell(&d.app.game);
-                d.tap_micro(g, 5);
+                let (x, y) = micro_center(g, 5);
+                d.send(Input::PenDown { x, y, tool: Tool::Pen });
+                assert_eq!(d.app.ui.highlight, Highlight::None, "HNT-7, HLT-9: the press removes Reveal");
+                d.send(Input::PenUp { x, y });
+                Highlight::Number(d.app.game.value_at(g))
+            }),
+            ("a pen stroke from a filled cell", |d| {
+                d.button(Button::Menu);
+                let g = given_cell(&d.app.game);
+                let e = empty_cells(d)[0];
+                pen_stroke(d, Tool::Pen, micro_center(g, 5), micro_center(e, 5));
+                Highlight::None
             }),
             ("an eraser press on an empty cell", |d| {
                 d.button(Button::Menu);
                 let e = empty_cells(d)[0];
                 d.erase(e);
+                Highlight::None
             }),
             ("a number read from ink", |d| {
                 d.button(Button::Menu);
                 let e = empty_cells(d)[0];
                 d.write(e, solution_at(&d.app.game, e));
+                Highlight::None
             }),
             ("an undo", |d| {
                 d.button(Button::Menu);
                 d.button(Button::Undo);
+                Highlight::None
             }),
             ("a Restore", |d| {
                 d.button(Button::Checkpoints);
                 let (x, y) = exact_center(layout::ckp_button(0));
                 d.finger_tap(x, y);
+                Highlight::None
             }),
             ("a new game", |d| {
                 d.button(Button::NewGame);
                 let (x, y) = pixel_center(layout::ng_start_row());
                 d.finger_tap(x, y);
+                Highlight::None
             }),
-            ("a start of the app", |d| restart_in(d, Launch::Frontend)),
+            ("a start of the app", |d| {
+                restart_in(d, Launch::Frontend);
+                Highlight::None
+            }),
         ];
         for (name, remove) in removers {
-            if d.app.ui.revealed.is_empty() {
+            if d.app.ui.highlight.revealed().is_empty() {
                 reveal(&mut d);
             }
             reveal(&mut d);
-            assert!(d.app.ui.revealed.iter().count() >= 1, "{what}: {name}: the fixture");
-            remove(&mut d);
-            assert!(d.app.ui.revealed.is_empty(), "HNT-7: {what}: {name} did not remove revealed");
+            assert!(d.app.ui.highlight.revealed().iter().count() >= 1, "{what}: {name}: the fixture");
+            let want = remove(&mut d);
+            assert!(d.app.ui.highlight.revealed().is_empty(), "HNT-7: {what}: {name} did not remove revealed");
+            assert_eq!(d.app.ui.highlight, want, "HNT-7, HNT-14: {what}: {name}");
             check(&d);
         }
     }
+}
+
+/// A set of revealed cells (HNT-7).
+fn set_of(list: &[Cell]) -> CellSet {
+    let mut s = CellSet::default();
+    for &c in list {
+        s.insert(c);
+    }
+    s
+}
+
+/// A pen tap on micro-cell 5 of a cell, with a check of `highlight` between the press and the lift.
+/// Returns the value after the lift.
+fn tap_with_press(d: &mut Driver, cell: Cell, at_press: Highlight, what: &str) -> Highlight {
+    let (x, y) = micro_center(cell, 5);
+    d.send(Input::PenDown { x, y, tool: Tool::Pen });
+    assert_eq!(d.app.ui.highlight, at_press, "HLT-9, HNT-7: {what}: the press");
+    d.send(Input::PenUp { x, y });
+    d.app.ui.highlight
+}
+
+#[test]
+fn a_reveal_replaces_a_digit_highlight_and_the_digit_does_not_come_back() {
+    // HNT-4, HNT-14, HLT-2 item 6, HLT-7, UND-9: all layouts. With Number(v), a reveal gives
+    // Reveal({a}): the digit highlight goes. A second reveal adds its cell. The digit highlight does not
+    // come back when the Hint panel closes, at a redo that does not change the board, at the undo of
+    // each reveal (None), or at the redo of a reveal (None: only a reveal adds a cell).
+    for (o, right_handed) in LAYOUTS {
+        let _layout = InLayout::set(o, right_handed);
+        let what = format!("{o:?}, right-handed {right_handed}");
+        let mut d = Driver::new(626);
+        let given = given_cell(&d.app.game);
+        d.button(Button::Menu);
+        highlight_number(&mut d, given);
+        let hints = d.app.game.hints;
+        let a = reveal(&mut d);
+        assert_eq!(d.app.ui.highlight, Highlight::Reveal(set_of(&[a])), "HNT-4, HNT-14: {what}: the reveal removes the digit highlight");
+        assert_eq!(d.app.game.hints, hints + 1, "HNT-4: {what}");
+        check(&d);
+        let b = reveal(&mut d);
+        assert_ne!(a, b, "HNT-4: {what}: two cells");
+        assert_eq!(d.app.ui.highlight, Highlight::Reveal(set_of(&[a, b])), "HNT-4: {what}: the second reveal adds its cell");
+        check(&d);
+
+        // The Hint panel closes.
+        d.button(Button::Hint);
+        assert_eq!(d.app.ui.menu, Menu::Open(None), "{what}: the panel closes");
+        assert_eq!(d.app.ui.highlight, Highlight::Reveal(set_of(&[a, b])), "HNT-14: {what}: the panel closes");
+
+        // A redo that does not change the board: the reveal emptied `redo` (UND-1).
+        assert!(d.app.game.redo.is_empty(), "UND-1: {what}");
+        let value = d.app.game.value;
+        d.button(Button::Redo);
+        assert_eq!(d.app.game.value, value, "{what}: the redo changes nothing");
+        assert_eq!(d.app.ui.highlight, Highlight::Reveal(set_of(&[a, b])), "HLT-7, HNT-7: {what}: a redo that does not change the board");
+
+        // The undo of each reveal: no highlight, also not the digit of before the reveals.
+        d.button(Button::Undo);
+        assert_eq!(d.app.game.value_at(b), 0, "{what}: the undo of the second reveal");
+        assert_eq!(d.app.ui.highlight, Highlight::None, "UND-9, HNT-14: {what}: the undo of a reveal");
+        assert_eq!(d.app.game.hints, hints + 2, "UND-9, HNT-6: {what}");
+        check(&d);
+        d.button(Button::Undo);
+        assert_eq!(d.app.game.value_at(a), 0, "{what}: the undo of the first reveal");
+        assert_eq!(d.app.ui.highlight, Highlight::None, "UND-9, HNT-14: {what}: the undo of the first reveal");
+
+        // The redo of a reveal is not a reveal: no cell gets the highlight.
+        d.button(Button::Redo);
+        assert_eq!(d.app.game.value_at(a), solution_at(&d.app.game, a), "{what}: the redo");
+        assert_eq!(d.app.ui.highlight, Highlight::None, "HNT-7, HNT-14: {what}: the redo of a reveal");
+        check(&d);
+    }
+}
+
+#[test]
+fn a_tap_on_a_number_replaces_a_reveal_with_no_toggle() {
+    // HLT-3, HLT-6, HLT-9, HNT-7, HNT-14, BRD-7: all layouts. The press removes Reveal, and the lift sets
+    // Number(v): the digit at the press is None, thus a tap on the digit of a revealed cell, or on the
+    // digit of the digit highlight of before the reveal, does not toggle. With the switch "Highlight
+    // numbers" off, the switch keeps Reveal, a reveal still gives Reveal, and a tap sets None.
+    for (o, right_handed) in LAYOUTS {
+        let _layout = InLayout::set(o, right_handed);
+        let what = format!("{o:?}, right-handed {right_handed}");
+        let mut d = Driver::new(627);
+        d.button(Button::Menu);
+
+        // A tap on the revealed cell itself.
+        let a = reveal(&mut d);
+        d.button(Button::Hint);
+        let x = d.app.game.value_at(a);
+        let after = tap_with_press(&mut d, a, Highlight::None, &what);
+        assert_eq!(after, Highlight::Number(x), "HLT-3, HNT-14: {what}: a tap on the revealed cell");
+        check(&d);
+
+        // Number(x), then a reveal, then a tap on a number with the digit x: Number(x), no toggle.
+        let b = reveal(&mut d);
+        assert_eq!(d.app.ui.highlight, Highlight::Reveal(set_of(&[b])), "HNT-4, HNT-14: {what}");
+        d.button(Button::Hint);
+        let after = tap_with_press(&mut d, a, Highlight::None, &what);
+        assert_eq!(after, Highlight::Number(x), "HLT-3, HNT-14: {what}: no toggle after a reveal");
+        // The next tap on the digit x toggles (HLT-3).
+        let after = tap_with_press(&mut d, a, Highlight::Number(x), &what);
+        assert_eq!(after, Highlight::None, "HLT-3: {what}: the second tap on x");
+        check(&d);
+
+        // A tap on the digit of a revealed cell that is not the cell of the tap.
+        let c = reveal(&mut d);
+        d.button(Button::Hint);
+        let y = d.app.game.value_at(c);
+        if let Some(same) = cells().find(|&e| e != c && d.app.game.value_at(e) == y) {
+            let after = tap_with_press(&mut d, same, Highlight::None, &what);
+            assert_eq!(after, Highlight::Number(y), "HLT-3, HNT-14: {what}: a tap on the digit of a revealed cell");
+            check(&d);
+        }
+
+        // The switch off keeps Reveal (HLT-6, HNT-7).
+        let e = reveal(&mut d);
+        d.button(Button::Hint);
+        d.button(Button::Settings);
+        let (sx, sy) = switch_point(Switch::HighlightNumbers);
+        d.finger_tap(sx, sy);
+        assert!(!d.app.settings.highlight_on, "{what}: the switch is off");
+        assert_eq!(d.app.ui.highlight, Highlight::Reveal(set_of(&[e])), "HLT-6, HNT-7: {what}: the switch keeps Reveal");
+        check(&d);
+        d.button(Button::Settings);
+        // A reveal with the switch off.
+        let f = reveal(&mut d);
+        assert_eq!(d.app.ui.highlight, Highlight::Reveal(set_of(&[e, f])), "HNT-4, BRD-7: {what}: a reveal with the switch off");
+        check(&d);
+        d.button(Button::Hint);
+        // A tap with the switch off: no highlight.
+        let after = tap_with_press(&mut d, e, Highlight::None, &what);
+        assert_eq!(after, Highlight::None, "HLT-3, HLT-6: {what}: a tap with the switch off");
+        check(&d);
+    }
+}
+
+#[test]
+fn a_reveal_that_completes_the_puzzle_gives_no_highlight() {
+    // HNT-4, HNT-14, CMP-3, HLT-1: all layouts. A game with two empty cells. The first reveal gives
+    // Reveal({a}), and the second reveal completes the puzzle: `highlight = None` and `panel = None`.
+    // Also a reveal that completes the puzzle with a digit highlight before it.
+    let mut g = new_game(628, 2);
+    let empties: Vec<Cell> = cells().filter(|&c| !g.is_filled(c)).collect();
+    for &c in &empties[2..] {
+        let digit = solution_at(&g, c);
+        g.value[c.0 as usize][c.1 as usize] = digit;
+        g.undo.push(Change::AddNumber { cell: c, digit, removed: Vec::new() });
+    }
+    sudoku::invariants::check_game(&g).unwrap();
+    for (o, right_handed) in LAYOUTS {
+        let _layout = InLayout::set(o, right_handed);
+        let what = format!("{o:?}, right-handed {right_handed}");
+        for digit_first in [false, true] {
+            let what = format!("{what}, digit highlight first {digit_first}");
+            let mut d = Driver::from(App::new(Some(g.clone()), None, ResultsDb::in_memory(), Box::new(TestEnv { time: START_TIME, seed: 628 }), App::placeholder_ng_stops()));
+            d.button(Button::Menu);
+            let a = reveal(&mut d);
+            assert_eq!(d.app.ui.highlight, Highlight::Reveal(set_of(&[a])), "HNT-4: {what}");
+            if digit_first {
+                d.button(Button::Hint);
+                let given = given_cell(&d.app.game);
+                let v = highlight_number(&mut d, given);
+                assert_eq!(d.app.ui.highlight, Highlight::Number(v), "HLT-3: {what}");
+            }
+            reveal(&mut d);
+            assert!(d.app.game.completed, "{what}: the second reveal completes the puzzle");
+            assert_eq!(d.app.ui.highlight, Highlight::None, "CMP-3, HNT-14: {what}");
+            assert_eq!(d.app.ui.menu.panel(), None, "HNT-4, CMP-3: {what}");
+            check(&d);
+        }
+    }
+}
+
+#[test]
+fn a_read_of_waiting_ink_removes_a_reveal_only_for_a_number() {
+    // HNT-7, HLT-2: a number that the app reads from ink removes Reveal (None). A "?" does not change
+    // it. Input cannot give Reveal while ink waits: the pen press of the ink removes Reveal (HNT-7), and
+    // the Hint panel reads waiting ink first (HNT-1). Thus the test sets Reveal after the strokes.
+    for number in [true, false] {
+        let mut d = Driver::new(629);
+        d.button(Button::Menu);
+        let a = reveal(&mut d);
+        d.button(Button::Hint);
+        let e = empty_cells(&d)[0];
+        let ink = if number { digit_ink(e, solution_at(&d.app.game, e)) } else { scribble_ink(e) };
+        d.write_strokes(&ink);
+        assert_eq!(d.app.ui.highlight, Highlight::None, "HNT-7: number {number}: the pen press removes Reveal");
+        assert!(d.app.ui.pending_ink.is_some(), "the fixture has waiting ink");
+        d.app.ui.highlight = Highlight::Reveal(set_of(&[a]));
+        check(&d);
+        d.wait(d.app.pause_ms + 50);
+        assert!(d.app.ui.pending_ink.is_none(), "INP-5: number {number}");
+        assert_eq!(d.app.game.value_at(e) != 0, number, "INP-5: number {number}: the value");
+        let want = if number { Highlight::None } else { Highlight::Reveal(set_of(&[a])) };
+        assert_eq!(d.app.ui.highlight, want, "HNT-7: number {number}");
+        check(&d);
+    }
+}
+
+#[test]
+fn the_check_of_the_app_forbids_the_illegal_highlight_values() {
+    // HNT-14, HLT-2, HLT-4, HLT-6, CMP-3, HNT-7: Reveal with no cell; a digit out of 1..9; a digit
+    // highlight on a different screen or with the switch off; any highlight on a complete game; a
+    // revealed cell that is not an entry with the solution value. Reveal on a different screen and with
+    // the switch off is legal.
+    // The fixture: an app with Reveal({a}). Each case starts from a new copy of it.
+    let fixture = || {
+        let mut d = Driver::new(630);
+        d.button(Button::Menu);
+        let a = reveal(&mut d);
+        check(&d);
+        (d, a)
+    };
+    let (d, a) = fixture();
+    let given = given_cell(&d.app.game);
+    // The first rule that the check gives must be the rule of the case.
+    let fails = |r: Result<(), String>, rule: &str, case: &str| {
+        let e = r.expect_err(case);
+        assert!(e.starts_with(rule), "{case}: the check gives {e:?}, not {rule}");
+    };
+    let with = |f: &dyn Fn(&mut App)| {
+        let (mut d, cell) = fixture();
+        assert_eq!(cell, a, "HNT-5: the same reveal");
+        f(&mut d.app);
+        sudoku::invariants::check_app(&d.app)
+    };
+    fails(with(&|app| app.ui.highlight = Highlight::Reveal(CellSet::default())), "HNT-14", "Reveal with no cell");
+    fails(with(&|app| app.ui.highlight = Highlight::Number(0)), "HLT-2", "digit 0");
+    fails(with(&|app| app.ui.highlight = Highlight::Number(10)), "HLT-2", "digit 10");
+    assert_eq!(with(&|app| app.ui.highlight = Highlight::Number(5)), Ok(()), "HLT-2: digit 5");
+    let on_statistics = |app: &mut App, h: Highlight| {
+        app.ui.highlight = h;
+        app.ui.menu = Menu::Closed;
+        app.screen = Screen::Statistics;
+    };
+    fails(with(&|app| on_statistics(app, Highlight::Number(5))), "HLT-4", "a digit highlight on the Statistics screen");
+    assert_eq!(with(&|app| on_statistics(app, Highlight::Reveal(set_of(&[a])))), Ok(()), "HLT-4, HNT-7: Reveal on the Statistics screen");
+    fails(
+        with(&|app| {
+            app.ui.highlight = Highlight::Number(5);
+            app.settings.highlight_on = false;
+        }),
+        "HLT-6",
+        "a digit highlight with the switch off",
+    );
+    assert_eq!(with(&|app| app.settings.highlight_on = false), Ok(()), "HLT-6, HNT-7: Reveal with the switch off");
+    fails(with(&|app| app.ui.highlight = Highlight::Reveal(set_of(&[a, given]))), "HNT-7", "a starting number in Reveal");
+    // A complete game: fill the board with the solution.
+    let complete = |app: &mut App| {
+        for c in cells() {
+            if !app.game.is_filled(c) {
+                let v = app.game.solution[c.0 as usize][c.1 as usize];
+                app.game.add_number(c, v);
+            }
+        }
+        app.ui.menu = Menu::Open(None);
+        assert!(app.game.completed, "the fixture is complete");
+    };
+    assert_eq!(
+        with(&|app| {
+            complete(app);
+            app.ui.highlight = Highlight::None;
+        }),
+        Ok(()),
+        "CMP-3: the fixture"
+    );
+    fails(with(&|app| complete(app)), "CMP-3", "Reveal on a complete game");
+    fails(
+        with(&|app| {
+            complete(app);
+            app.ui.highlight = Highlight::Number(5);
+        }),
+        "CMP-3",
+        "HLT-1: a digit highlight on a complete game",
+    );
 }

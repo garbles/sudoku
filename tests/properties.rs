@@ -9,7 +9,7 @@
 //! (`inv_groups`). Random seeds examine the puzzles of the versions 2 and 3 (PUZ-2, PUZ-5, PUZ-8 to
 //! PUZ-11). The hint sequences examine HNT-1 to HNT-8 with requests, numbers, erasures, Undo, Redo,
 //! checkpoints, turns, restarts and new games against a separate model (also UND-6, UND-9, CMP-3,
-//! PER-1, PER-2 and BRD-7).
+//! PER-1, PER-2 and BRD-7) and the one highlight state (HNT-14: Number or Reveal, never the two).
 
 mod common;
 mod inv_groups;
@@ -17,7 +17,7 @@ mod inv_groups;
 use common::*;
 use proptest::prelude::*;
 use std::collections::HashMap;
-use sudoku::app::{App, Input, Menu, Panel, Screen, Tool, HAND_TOUCH_MS, OVERLAY_MS};
+use sudoku::app::{App, Highlight, Input, Menu, Panel, Screen, Tool, HAND_TOUCH_MS, OVERLAY_MS};
 use sudoku::game::{cells, mark_bit, Cell, Change, Game, Group};
 use sudoku::invariants::check_app;
 use sudoku::launch::Launch;
@@ -175,8 +175,13 @@ struct BeforeAct {
     screen: Screen,
     menu_open: bool,
     panel: Option<Panel>,
-    highlight: Option<u8>,
+    /// The digit of the highlight: `digit(highlight)` (HLT-1 to HLT-9).
+    digit: Option<u8>,
+    /// The full value of the highlight (HNT-14).
+    highlight: Highlight,
     highlight_on: bool,
+    /// The count of hints: a reveal increases it (HNT-4).
+    hints: u32,
     /// The cell of the waiting ink.
     ink: Option<Cell>,
     seed: u64,
@@ -191,8 +196,10 @@ impl BeforeAct {
             screen: a.screen,
             menu_open: a.ui.menu.is_open(),
             panel: a.ui.menu.panel(),
+            digit: a.ui.highlight.digit(),
             highlight: a.ui.highlight,
             highlight_on: a.settings.highlight_on,
+            hints: a.game.hints,
             ink: a.ui.pending_ink.as_ref().map(|i| i.cell),
             seed: a.game.seed,
             value: a.game.value,
@@ -473,9 +480,18 @@ fn x_act_rule(a: &Act, before: Option<(Cell, u8, u64)>, ignored_toolbar_tap: boo
 
 // ---- The highlight: the rules of the state and of the acts, written from INVARIANTS.md.
 
-/// HLT-1, HLT-2, HLT-4, HLT-6, CMP-3 for one state.
+/// HLT-1, HLT-2, HLT-4, HLT-6, CMP-3, HNT-14 for one state.
 fn highlight_state_rule(app: &App) -> Result<(), String> {
-    let Some(h) = app.ui.highlight else {
+    // HNT-14, CMP-3: a Reveal has cells, and a complete game has no highlight of any type.
+    if let Highlight::Reveal(s) = app.ui.highlight {
+        if s.is_empty() {
+            return Err("HNT-14: Reveal with no cells".to_string());
+        }
+        if app.game.completed {
+            return Err(format!("HNT-7, CMP-3: the highlight {:?} on a complete game", app.ui.highlight));
+        }
+    }
+    let Some(h) = app.ui.highlight.digit() else {
         return Ok(());
     };
     if !(1..=9).contains(&h) {
@@ -508,21 +524,23 @@ fn highlight_after_tap(value: u8, at_press: Option<u8>, on: bool) -> Option<u8> 
 }
 
 /// The items of HLT-2 that all input can cause: a new game or a completed puzzle (item 2), a change of
-/// screen (item 3) and turning off the switch (item 5). A read of waiting ink is not an item: it keeps
-/// the highlight, but its number can complete the puzzle.
+/// screen (item 3), turning off the switch (item 5) and a hint reveal (item 6: the count of hints
+/// increases, HNT-4, HNT-14). A read of waiting ink is not an item: it keeps the digit highlight, but its
+/// number can complete the puzzle.
 fn may_remove_highlight(b: &BeforeAct, d: &Driver) -> bool {
     let a = &d.app;
-    a.game.seed != b.seed || a.game.completed || a.screen != Screen::Game || (b.highlight_on && !a.settings.highlight_on)
+    a.game.seed != b.seed || a.game.completed || a.screen != Screen::Game || (b.highlight_on && !a.settings.highlight_on) || a.game.hints > b.hints
 }
 
-/// HLT-2, HLT-3, HLT-7 for one act of the first sequences: only the listed items change `highlight`.
+/// HLT-2, HLT-3, HLT-7 for one act of the first sequences: only the listed items change
+/// `digit(highlight)`. The hint sequences examine Reveal (HNT-7, HNT-14).
 fn highlight_act_rule(act: &Act, b: &BeforeAct, d: &Driver) -> Result<(), String> {
-    let h = d.app.ui.highlight;
+    let h = d.app.ui.highlight.digit();
     let keep = |why: &str| {
-        if h == b.highlight {
+        if h == b.digit {
             Ok(())
         } else {
-            Err(format!("HLT-7: {why} changed the highlight from {:?} to {h:?}", b.highlight))
+            Err(format!("HLT-7: {why} changed the highlight from {:?} to {h:?}", b.digit))
         }
     };
     let point = match *act {
@@ -542,8 +560,8 @@ fn highlight_act_rule(act: &Act, b: &BeforeAct, d: &Driver) -> Result<(), String
     // the value at the press. A tap in the cell of the ink adds to the ink (an empty cell).
     if let (Some((x, y)), None, Screen::Game) = (point, b.panel, b.screen) {
         if let (Some(((r, c), _)), false) = (layout::board_micro(x, y), d.app.game.completed) {
-            let want = highlight_after_tap(b.value[r as usize][c as usize], b.highlight, b.highlight_on);
-            return if h == want { Ok(()) } else { Err(format!("HLT-2, HLT-3: a pen tap gave {h:?} and not {want:?}, from {:?}", b.highlight)) };
+            let want = highlight_after_tap(b.value[r as usize][c as usize], b.digit, b.highlight_on);
+            return if h == want { Ok(()) } else { Err(format!("HLT-2, HLT-3: a pen tap gave {h:?} and not {want:?}, from {:?}", b.digit)) };
         }
     }
     // Ink in an empty cell with no panel, and the acts of `solve`: each stroke starts on an empty cell,
@@ -555,13 +573,13 @@ fn highlight_act_rule(act: &Act, b: &BeforeAct, d: &Driver) -> Result<(), String
         _ => false,
     };
     if writes_on_empty {
-        return if h == b.highlight || (h.is_none() && d.app.game.completed) {
+        return if h == b.digit || (h.is_none() && d.app.game.completed) {
             Ok(())
         } else {
-            Err(format!("HLT-2, HLT-7: ink in an empty cell changed the highlight from {:?} to {h:?}", b.highlight))
+            Err(format!("HLT-2, HLT-7: ink in an empty cell changed the highlight from {:?} to {h:?}", b.digit))
         };
     }
-    if h == b.highlight {
+    if h == b.digit {
         return Ok(());
     }
     // More than one stroke on a filled cell or with a panel: the first can close a panel, and the others
@@ -577,7 +595,7 @@ fn highlight_act_rule(act: &Act, b: &BeforeAct, d: &Driver) -> Result<(), String
     if writes || may_remove_highlight(b, d) {
         return Ok(());
     }
-    Err(format!("HLT-2: no item of the list removed the highlight {:?}", b.highlight))
+    Err(format!("HLT-2: no item of the list removed the highlight {:?}", b.digit))
 }
 
 /// True if the action can not change the board when no ink waits.
@@ -950,7 +968,7 @@ fn count_read(r: &mut Reached, a: &App, ink: Option<Cell>, highlight: Option<u8>
     let (Some(cell), Some(v)) = (ink, highlight) else {
         return;
     };
-    if a.ui.highlight != Some(v) {
+    if a.ui.highlight.digit() != Some(v) {
         return;
     }
     r.highlight_read += 1;
@@ -999,7 +1017,7 @@ struct BeforeEvent {
 }
 
 /// All that a hand touch must not change (INP-20).
-type Everything = (Items, Option<u8>, Option<(Cell, u8, u64)>, Option<(Cell, u64)>, Option<sudoku::app::PendingInk>, Option<Vec<(f32, f32)>>, u8, u32, usize, bool);
+type Everything = (Items, Highlight, Option<(Cell, u8, u64)>, Option<(Cell, u64)>, Option<sudoku::app::PendingInk>, Option<Vec<(f32, f32)>>, u8, u32, usize, bool);
 
 fn everything(d: &Driver) -> Everything {
     let a = &d.app;
@@ -1096,7 +1114,7 @@ impl Hands {
             }
             self.reached.shown += 1;
             self.reached.shown_with_finger += usize::from(followed.is_some());
-            self.reached.highlight_x += usize::from(d.app.ui.highlight.is_some());
+            self.reached.highlight_x += usize::from(d.app.ui.highlight.digit().is_some());
         }
         if matches!(input, Input::TouchUp { .. }) {
             let control = (d.app.screen, d.app.ui.menu, d.app.game.undo.len(), d.app.game.redo.len(), d.app.quit);
@@ -1121,12 +1139,12 @@ impl Hands {
             Input::TouchUp { id, .. } if followed.is_some_and(|(first, _)| first == id) => self.followed = None,
             _ => {}
         }
-        if matches!(input, Input::TouchDown { .. } | Input::TouchUp { .. }) && before_event.act.highlight.is_some() && d.app.ui.highlight.is_some() {
+        if matches!(input, Input::TouchDown { .. } | Input::TouchUp { .. }) && before_event.act.digit.is_some() && d.app.ui.highlight.digit().is_some() {
             self.reached.highlight_finger += 1;
             let control = (d.app.screen, d.app.ui.menu, d.app.game.undo.len(), d.app.game.redo.len(), d.app.quit);
             self.reached.highlight_control += usize::from(control != control_before);
         }
-        self.reached.highlight_panel += usize::from(d.app.ui.highlight.is_some() && d.app.ui.menu.panel().is_some());
+        self.reached.highlight_panel += usize::from(d.app.ui.highlight.digit().is_some() && d.app.ui.menu.panel().is_some());
         self.event_rule(input, &before_event)
     }
 
@@ -1138,7 +1156,7 @@ impl Hands {
         highlight_state_rule(&self.d.app)?;
         let (act, now) = (&b.act, self.d.now);
         let app = &self.d.app;
-        let h = app.ui.highlight;
+        let h = app.ui.highlight.digit();
         let read = act.ink.is_some() && app.ui.pending_ink.is_none();
         // Only the items of HLT-2 that all input can cause.
         let by_list = may_remove_highlight(act, &self.d);
@@ -1147,10 +1165,10 @@ impl Hands {
             self.press = None;
         }
         let keep_or_list = || {
-            if h == act.highlight || (h.is_none() && by_list) {
+            if h == act.digit || (h.is_none() && by_list) {
                 Ok(())
             } else {
-                Err(format!("HLT-7, HLT-9: {input:?} changed the highlight from {:?} to {h:?}", act.highlight))
+                Err(format!("HLT-7, HLT-9: {input:?} changed the highlight from {:?} to {h:?}", act.digit))
             }
         };
         match input {
@@ -1163,7 +1181,7 @@ impl Hands {
                 // the ink do not read it (INP-5, HLT-7).
                 keep_or_list().map_err(|e| format!("HLT-9: {e}"))?;
                 if tool == Tool::Pen && !own_ink {
-                    count_read(&mut self.reached, app, if read { act.ink } else { None }, act.highlight);
+                    count_read(&mut self.reached, app, if read { act.ink } else { None }, act.digit);
                 }
                 self.reached.highlight_eraser += usize::from(tool == Tool::Eraser && h.is_some());
                 if act.panel.is_some() && layout::board_micro(x, y).is_some() && app.live_stroke.is_some() {
@@ -1172,7 +1190,7 @@ impl Hands {
                 self.press = None;
                 if let (Some((cell, digit)), Tool::Pen) = (micro, tool) {
                     let filled = app.game.is_filled(cell);
-                    self.press = Some(BoardPress { cell, digit, filled, writing: own_ink, left: false, highlight: act.highlight });
+                    self.press = Some(BoardPress { cell, digit, filled, writing: own_ink, left: false, highlight: act.digit });
                     if filled {
                         self.reached.filled_press += 1;
                     } else {
@@ -1196,8 +1214,9 @@ impl Hands {
                 }
             }
             Input::PenMove { x, y } => {
-                if h != act.highlight {
-                    return Err(format!("HLT-9: the pen movement changed the highlight from {:?} to {h:?}", act.highlight));
+                // HLT-9, HNT-7: a movement changes no part of the highlight (the press removed Reveal).
+                if app.ui.highlight != act.highlight {
+                    return Err(format!("HLT-9, HNT-7: the pen movement changed the highlight from {:?} to {:?}", act.highlight, app.ui.highlight));
                 }
                 if let Some(p) = &mut self.press {
                     p.left |= layout::board_micro(x, y) != Some((p.cell, p.digit));
@@ -1210,15 +1229,15 @@ impl Hands {
                     // filled cell (INP-7). A tap on an empty cell keeps it (HLT-2).
                     let left = p.left || layout::board_micro(x, y) != Some((p.cell, p.digit));
                     let want = if p.writing || left {
-                        act.highlight
+                        act.digit
                     } else {
                         highlight_after_tap(act.value[p.cell.0 as usize][p.cell.1 as usize], p.highlight, act.highlight_on)
                     };
                     if h != want {
                         return Err(format!("HLT-2, HLT-3, INP-7: the lift of {p:?} gave the highlight {h:?}, and not {want:?}"));
                     }
-                    self.reached.highlight_lift += usize::from(h != act.highlight);
-                    let kept = act.highlight.is_some() && h == act.highlight;
+                    self.reached.highlight_lift += usize::from(h != act.digit);
+                    let kept = act.digit.is_some() && h == act.digit;
                     self.reached.highlight_stroke += usize::from(kept && p.filled && left);
                     self.reached.highlight_empty_tap += usize::from(kept && !p.filled && !left && !p.writing);
                 }
@@ -1235,8 +1254,8 @@ impl Hands {
                 self.reached.finger_keeps_ink += usize::from(act.ink.is_some() && !read);
             }
             Input::TouchMove { .. } => {
-                if h != act.highlight {
-                    return Err(format!("HLT-7: the finger movement changed the highlight from {:?} to {h:?}", act.highlight));
+                if app.ui.highlight != act.highlight {
+                    return Err(format!("HLT-7, HNT-7: the finger movement changed the highlight from {:?} to {:?}", act.highlight, app.ui.highlight));
                 }
             }
             Input::TouchUp { .. } => keep_or_list()?,
@@ -1298,17 +1317,21 @@ impl Hands {
     /// The time goes with no input (MRK-14).
     fn wait(&mut self, ms: u64) -> Result<(), String> {
         let before = self.d.app.ui.refused;
-        let highlight = self.d.app.ui.highlight;
+        let full = self.d.app.ui.highlight;
+        let highlight = full.digit();
         let ink = self.d.app.ui.pending_ink.as_ref().map(|i| i.cell);
         self.d.wait(ms);
         check_app(&self.d.app)?;
         x_state_rule(&self.d.app)?;
-        // HLT-2, HLT-7: a read of the waiting ink keeps the highlight. Only its number can complete the
-        // puzzle (HLT-1).
+        // HLT-2, HLT-7: a read of the waiting ink keeps the digit highlight. Only its number can complete
+        // the puzzle (HLT-1). HNT-7: only a number that the app reads removes Reveal.
         let read = ink.is_some() && self.d.app.ui.pending_ink.is_none();
-        let after = self.d.app.ui.highlight;
+        let after = self.d.app.ui.highlight.digit();
         if after != highlight && !(after.is_none() && read && self.d.app.game.completed) {
             return Err(format!("HLT-2, HLT-7: the time changed the highlight from {highlight:?} to {after:?}"));
+        }
+        if !read && self.d.app.ui.highlight != full {
+            return Err(format!("HNT-7: the time with no read changed the highlight from {full:?} to {:?}", self.d.app.ui.highlight));
         }
         count_read(&mut self.reached, &self.d.app, if read { ink } else { None }, highlight);
         let x = self.d.app.ui.refused;
@@ -1344,7 +1367,7 @@ impl Hands {
             return Err(format!("MRK-16: the turn changed the x from {before:?} to {:?}", self.d.app.ui.refused));
         }
         if self.d.app.ui.highlight != highlight {
-            return Err(format!("HLT-7: the turn changed the highlight from {highlight:?} to {:?}", self.d.app.ui.highlight));
+            return Err(format!("HLT-7, HNT-7: the turn changed the highlight from {highlight:?} to {:?}", self.d.app.ui.highlight));
         }
         self.reached.turn += usize::from(before.is_some());
         Ok(())
@@ -1355,7 +1378,7 @@ impl Hands {
     /// `row` 1 and 2 give the result of the first check for updates (UPD-8): an update or no update.
     /// The time of the driver continues. No touch is on the screen.
     fn start(&mut self, launch: Launch, shown: bool, row: u8) -> Result<(), String> {
-        let had = (self.d.app.ui.highlight.is_some(), self.d.app.ui.refused.is_some());
+        let had = (self.d.app.ui.highlight != Highlight::None, self.d.app.ui.refused.is_some());
         let mut settings = self.d.app.settings.clone();
         settings.restart_dialog_shown = shown;
         let env = TestEnv { time: START_TIME + 3600, seed: self.d.app.game.seed };
@@ -1390,8 +1413,8 @@ impl Hands {
         if a.settings.restart_dialog_shown != saved || a.settings_dirty != (saved != shown) {
             return Err(format!("UPD-10, UPD-13: the saved value {shown} became {} with the launch {launch:?}", a.settings.restart_dialog_shown));
         }
-        if a.ui.highlight.is_some() || a.ui.refused.is_some() || a.ui.question.is_some() || a.ui.pending_ink.is_some() || a.live_stroke.is_some() {
-            return Err("HLT-2 item 2, MRK-15, UPD-10: a start keeps a highlight, an x, a \"?\" or ink".to_string());
+        if a.ui.highlight != Highlight::None || a.ui.refused.is_some() || a.ui.question.is_some() || a.ui.pending_ink.is_some() || a.live_stroke.is_some() {
+            return Err("HLT-2 item 2, PER-2, MRK-15, UPD-10: a start keeps a highlight, an x, a \"?\" or ink".to_string());
         }
         start_rule(a)?;
         let has_row = a.update.state != UpdateState::Off;
@@ -1852,7 +1875,7 @@ fn the_random_sequences_reach_the_x() {
             d.app.quit = false;
             seen += usize::from(d.app.ui.refused.is_some());
             let ui = &d.app.ui;
-            let states = [ui.highlight.is_some(), ui.highlight.is_some() && ui.menu.panel().is_some(), ui.question.is_some(), d.app.game.completed, d.app.screen == Screen::Manual, d.app.screen == Screen::GamesList];
+            let states = [ui.highlight.digit().is_some(), ui.highlight.digit().is_some() && ui.menu.panel().is_some(), ui.question.is_some(), d.app.game.completed, d.app.screen == Screen::Manual, d.app.screen == Screen::GamesList];
             for (count, state) in other.iter_mut().zip(states) {
                 *count += usize::from(state);
             }
@@ -2464,7 +2487,7 @@ fn keep_start(seed: u64) -> (Driver, InLayout) {
     let number = if seed & 4 == 0 { cell } else { cells().find(|&c| d.app.game.is_given(c)).unwrap() };
     let (x, y) = micro_center(number, 5);
     d.pen_tap(x, y);
-    assert_eq!(d.app.ui.highlight, Some(d.app.game.value_at(number)), "the fixture has the highlight");
+    assert_eq!(d.app.ui.highlight, Highlight::Number(d.app.game.value_at(number)), "the fixture has the highlight");
     (d, layout)
 }
 
@@ -2477,6 +2500,7 @@ fn board_open(d: &Driver) -> bool {
 fn keep_step(d: &mut Driver, a: &Keep, r: &mut KeepReached) -> Result<bool, String> {
     let h = d.app.ui.highlight;
     let seed = d.app.game.seed;
+    let hints = d.app.game.hints;
     let undo = d.app.game.undo.len();
     let value = d.app.game.value;
     if !matches!(a, Keep::Finger(..) | Keep::FingerMove(..) | Keep::SecondFinger(..) | Keep::Wait(_) | Keep::Turn | Keep::Suspend | Keep::Hand(..)) {
@@ -2604,7 +2628,7 @@ fn keep_step(d: &mut Driver, a: &Keep, r: &mut KeepReached) -> Result<bool, Stri
             }
         }
         Keep::Ink(k, which) => {
-            if let (true, Some(cell), Some(v)) = (board_open(d), kth_cell(&d.app.game, k, false), h) {
+            if let (true, Some(cell), Some(v)) = (board_open(d), kth_cell(&d.app.game, k, false), h.digit()) {
                 let ink = match which {
                     0 => digit_ink(cell, v),
                     1 => digit_ink(cell, d.app.game.solution[cell.0 as usize][cell.1 as usize]),
@@ -2626,13 +2650,13 @@ fn keep_step(d: &mut Driver, a: &Keep, r: &mut KeepReached) -> Result<bool, Stri
         return Err("the sequences from a highlight must have no ink".to_string());
     }
     let after = d.app.ui.highlight;
-    // HLT-2 items 2, 3 and 5: the items that a control at a random point (or a number that completes the
-    // puzzle) can do. Item 1 needs a pen tap on a number and item 4 the update dialog: the sequences do not
-    // have them.
-    let removed = d.app.game.seed != seed || d.app.game.completed || d.app.screen != Screen::Game || !d.app.settings.highlight_on;
+    // HLT-2 items 2, 3, 5 and 6: the items that a control at a random point (or a number that completes
+    // the puzzle) can do. Item 1 needs a pen tap on a number and item 4 the update dialog: the sequences do
+    // not have them. A hint reveal (item 6) increases the count of hints (HNT-4, HNT-14).
+    let removed = d.app.game.seed != seed || d.app.game.completed || d.app.screen != Screen::Game || !d.app.settings.highlight_on || d.app.game.hints > hints;
     if removed {
-        if after.is_some() {
-            return Err(format!("HLT-1, HLT-2, HLT-4, HLT-6: the highlight {after:?} stays on {:?}", d.app.screen));
+        if after.digit().is_some() {
+            return Err(format!("HLT-1, HLT-2, HLT-4, HLT-6, HNT-14: the highlight {after:?} stays on {:?}", d.app.screen));
         }
         r.removed += 1;
         return Ok(false);
@@ -2695,6 +2719,106 @@ fn the_sequences_from_a_highlight_reach_each_input() {
     assert!(r.stroke > 0, "INP-7, HLT-2: no stroke from a filled cell with a highlight");
     assert!(r.question > 0, "HLT-2: no \"?\" with a highlight");
     assert!(r.number > 0 && r.other_number > 0, "HLT-2: no read of the highlighted digit, or no read of a different digit");
+}
+
+// ---- HNT-14: a reveal removes the digit highlight, and the digit highlight does not come back.
+
+/// The cells of the board that have the highlight color (magenta) in the drawing of the app.
+fn magenta_cells(d: &Driver, fonts: &sudoku::font::Fonts) -> Vec<Cell> {
+    let pm = draw_screen(&d.app, fonts);
+    cells().filter(|&c| cell_background(&pm, c) == Color::Magenta.rgb()).collect()
+}
+
+/// Opens the menu if it is closed, then the Hint panel if it is not open, then taps the row "Reveal one
+/// number" with the pen.
+fn reveal_with_pen(d: &mut Driver) {
+    if !d.app.ui.menu.is_open() {
+        d.button(Button::Menu);
+    }
+    if d.app.ui.menu.panel() != Some(Panel::Hint) {
+        d.button(Button::Hint);
+    }
+    let (x, y) = pixel_center(layout::hint_row());
+    d.pen_tap(x, y);
+}
+
+/// The one cell that a reveal filled.
+fn filled_by_reveal(before: &[[u8; 9]; 9], g: &Game) -> Cell {
+    let changed: Vec<Cell> = cells().filter(|&(r, c)| before[r as usize][c as usize] == 0 && g.value[r as usize][c as usize] != 0).collect();
+    assert_eq!(changed.len(), 1, "HNT-4: the reveal filled {changed:?}");
+    changed[0]
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 24, max_shrink_iters: 200, ..ProptestConfig::default() })]
+
+    /// HNT-14, HNT-4, HNT-7, HLT-2 item 6, HLT-3, UND-9, NAV-11, BRD-7, in all layouts. A digit highlight
+    /// v, then a reveal: `highlight = Reveal({cell})`, and only the revealed cell has the highlight color
+    /// (no other number v). The panel closes (with the lightbulb, the menu button or a pen press on the
+    /// board): Reveal stays. Then an undo of the reveal or a pen press on the board: `highlight = None`,
+    /// not Number(v). When `first` is true, an earlier reveal is on the board and the tap is on its number:
+    /// the tap sets Number(v) (no toggle), and the new reveal does not keep the earlier cell.
+    #[test]
+    fn a_reveal_removes_the_digit_highlight(seed in any::<u64>(), k in any::<u8>(), first in any::<bool>(), close in 0..3u8, end in 0..2u8) {
+        let fonts = fonts();
+        let _layout = InLayout::set(seed & 1 != 0, seed & 2 != 0);
+        let mut d = Driver::from(app_with_game(sudoku::app::new_game(seed, 2), START_TIME, seed));
+        d.app.settings.color_highlight = Color::Magenta;
+        let target = if first {
+            let before = d.app.game.value;
+            reveal_with_pen(&mut d);
+            let cell = filled_by_reveal(&before, &d.app.game);
+            d.button(Button::Menu);
+            prop_assert_eq!(d.app.ui.menu.panel(), None);
+            let mut want = sudoku::game::CellSet::default();
+            want.insert(cell);
+            prop_assert_eq!(d.app.ui.highlight, Highlight::Reveal(want), "HNT-4, HNT-7: the first reveal");
+            cell
+        } else {
+            kth_cell(&d.app.game, k, true).unwrap()
+        };
+        let v = d.app.game.value_at(target);
+        d.tap_micro(target, 5);
+        prop_assert_eq!(d.app.ui.highlight, Highlight::Number(v), "HLT-3, HNT-14: the tap on {:?}", target);
+
+        // The reveal: the digit highlight goes, and only the new cell is in Reveal.
+        let before = d.app.game.value;
+        reveal_with_pen(&mut d);
+        prop_assert!(!d.app.game.completed);
+        let cell = filled_by_reveal(&before, &d.app.game);
+        let mut want = sudoku::game::CellSet::default();
+        want.insert(cell);
+        prop_assert_eq!(d.app.ui.highlight, Highlight::Reveal(want), "HNT-4, HNT-14: the reveal after Number({})", v);
+        prop_assert_eq!(d.app.ui.highlight.digit(), None, "HNT-14");
+        prop_assert_eq!(d.app.ui.menu.panel(), Some(Panel::Hint), "HNT-4");
+
+        // The panel closes: Reveal stays, and the digit highlight does not come back.
+        match close {
+            0 => d.button(Button::Hint),
+            1 => d.button(Button::Menu),
+            _ => {
+                let (x, y) = micro_center((4, 4), 5);
+                d.pen_tap(x, y);
+            }
+        }
+        prop_assert_eq!(d.app.ui.menu.panel(), None, "NAV-11, NAV-12: the close {}", close);
+        prop_assert_eq!(d.app.ui.highlight, Highlight::Reveal(want), "HNT-7, HNT-14: the close {}", close);
+        prop_assert_eq!(magenta_cells(&d, &fonts), vec![cell], "BRD-7, HNT-14: only the revealed cell has the highlight color, not the numbers {}", v);
+
+        // The end of Reveal: None, not Number(v).
+        if end == 0 {
+            if !d.app.ui.menu.is_open() {
+                d.button(Button::Menu);
+            }
+            d.button(Button::Undo);
+            prop_assert_eq!(d.app.game.value_at(cell), 0, "UND-9: the undo of the reveal");
+        } else {
+            let (x, y) = micro_center(kth_cell(&d.app.game, k, false).unwrap(), 1);
+            d.pen_tap(x, y);
+        }
+        prop_assert_eq!(d.app.ui.highlight, Highlight::None, "HNT-14, UND-9, HNT-7: the end {}", end);
+        prop_assert_eq!(magenta_cells(&d, &fonts), Vec::<Cell>::new(), "BRD-7, HNT-14: the end {}", end);
+    }
 }
 
 // ---- COL-8 to COL-12: the group sequences. They start from a board that is almost full, thus groups get
@@ -3475,7 +3599,7 @@ fn the_checkpoint_sequences_reach_each_rule() {
     assert!(all.full_board_not_solved > 0, "CMP-1: no full board with a clash");
 }
 
-// ---- HNT-1 to HNT-9, UND-6, UND-9, CMP-3, PER-1, PER-2, BRD-7: random play with hint requests. The
+// ---- HNT-1 to HNT-9, HNT-14, HLT-3, HLT-4, HLT-6, UND-6, UND-9, CMP-3, PER-1, PER-2, BRD-7: random play with hint requests. The
 // rules are written from INVARIANTS.md §19 and are separate from `invariants::check_app`.
 
 /// The acts of the hint sequences. An index k selects a cell from a list of the current board.
@@ -3502,6 +3626,9 @@ enum HintAct {
     EraseIncorrect,
     /// A pen tap on micro-cell d of the cell (r, c), with the panel as it is.
     PenTap(u8, u8, u8),
+    /// A pen tap on the k-th number of the board, with the panel as it is. If true, the number has the
+    /// digit of the highlight: the digit of Number, or the digit of a cell of Reveal (HLT-3, HNT-14).
+    TapNumber(u8, bool),
     /// A finger tap on the cell (r, c).
     FingerBoard(u8, u8),
     Undo,
@@ -3532,6 +3659,7 @@ fn hint_act() -> impl Strategy<Value = HintAct> {
         2 => (0..4u8).prop_map(HintAct::Erase),
         2 => Just(HintAct::EraseIncorrect),
         2 => (cell.clone(), 1..=9u8).prop_map(|((r, c), d)| HintAct::PenTap(r, c, d)),
+        2 => (0..81u8, any::<bool>()).prop_map(|(k, same)| HintAct::TapNumber(k, same)),
         1 => cell.prop_map(|(r, c)| HintAct::FingerBoard(r, c)),
         3 => Just(HintAct::Undo),
         2 => Just(HintAct::Redo),
@@ -3584,7 +3712,7 @@ fn hint_state_rule(app: &App) -> Result<(), String> {
     check_app(app)?;
     let g = &app.game;
     let panel = app.ui.menu.panel();
-    for cell @ (r, c) in app.ui.revealed.iter() {
+    for cell @ (r, c) in app.ui.highlight.revealed().iter() {
         let v = g.value[r as usize][c as usize];
         if g.given[r as usize][c as usize] || v == 0 || v != g.solution[r as usize][c as usize] || inv_groups::clashing(&g.value, cell) {
             return Err(format!("HNT-7: the revealed cell {cell:?} has {v}, given {}", g.given[r as usize][c as usize]));
@@ -3598,7 +3726,7 @@ fn hint_state_rule(app: &App) -> Result<(), String> {
     if g.hint_state() != model_hint_state(g) {
         return Err(format!("HNT-2: the state of the row is {:?}, the model gives {:?}", g.hint_state(), model_hint_state(g)));
     }
-    if g.completed && (panel == Some(Panel::Hint) || g.incorrect_shown.is_some() || !app.ui.revealed.is_empty()) {
+    if g.completed && (panel == Some(Panel::Hint) || g.incorrect_shown.is_some() || app.ui.highlight != Highlight::None) {
         return Err("CMP-3, HNT-1: a hint state on a complete game".to_string());
     }
     if panel == Some(Panel::Hint) && (app.ui.pending_ink.is_some() || app.live_stroke.is_some()) {
@@ -3625,8 +3753,12 @@ enum HintKind {
     /// No change of the board, of `hints`, of `incorrect_shown` and of `revealed` (HNT-7: a panel, a
     /// switch, a finger, a screen, a turn, a save or a delete of a checkpoint).
     Same,
-    /// A pen or eraser press on the board.
+    /// An eraser press on the board, or a pen press on the board with an open panel.
     Press,
+    /// A pen tap on the board on this cell, with the panel as it is (HLT-3, HNT-7).
+    PenTap(Cell),
+    /// A change of screen to Statistics and the return (HLT-4, HNT-7).
+    Screen,
     /// A number that the player writes with no panel.
     Write,
     /// An undo, a redo or a Restore.
@@ -3638,6 +3770,7 @@ enum HintKind {
 /// The state before an act.
 struct HintBefore {
     game: Game,
+    highlight: Highlight,
     revealed: Vec<Cell>,
     panel: Option<Panel>,
     highlight_on: bool,
@@ -3645,7 +3778,8 @@ struct HintBefore {
 
 impl HintBefore {
     fn of(d: &Driver) -> HintBefore {
-        HintBefore { game: d.app.game.clone(), revealed: d.app.ui.revealed.iter().collect(), panel: d.app.ui.menu.panel(), highlight_on: d.app.settings.highlight_on }
+        let highlight = d.app.ui.highlight;
+        HintBefore { game: d.app.game.clone(), highlight, revealed: highlight.revealed().iter().collect(), panel: d.app.ui.menu.panel(), highlight_on: d.app.settings.highlight_on }
     }
 }
 
@@ -3685,6 +3819,23 @@ struct HintReached {
     new_games: usize,
     /// A check of the colors of the cells (BRD-7) with a revealed cell or a revealed incorrect number.
     colors_checked: usize,
+    /// A reveal with a digit highlight before it (HNT-14).
+    reveal_removed_digit: usize,
+    /// A pen tap on a number with Reveal before it (HLT-3, HNT-14).
+    tap_replaced_reveal: usize,
+    /// The same tap on the digit of a revealed cell: no toggle (HLT-3).
+    tap_on_revealed_digit: usize,
+    /// A pen tap on a number that removed the digit highlight of its digit (HLT-3).
+    tap_toggled_off: usize,
+    /// The switch "Highlight numbers" off removed a digit highlight (HLT-6).
+    switch_removed_digit: usize,
+    /// Statistics and the return kept Reveal (HLT-4, HNT-7).
+    screen_kept_reveal: usize,
+    /// Statistics and the return removed a digit highlight (HLT-4).
+    screen_removed_digit: usize,
+    /// A press, an ink number or an undo, a redo or a Restore that kept a digit highlight and removed
+    /// nothing else (HLT-7).
+    digit_kept_by_board: usize,
     /// The game seeds and the cells of all reveals of the sequence.
     ever: Vec<(u64, Cell)>,
 }
@@ -3693,14 +3844,15 @@ struct HintReached {
 fn hint_act_rule(d: &Driver, b: &HintBefore, kind: HintKind, reveals: &mut HashMap<[[u8; 9]; 9], Cell>, r: &mut HintReached) -> Result<(), String> {
     use sudoku::game::HintState;
     let (g, g0) = (&d.app.game, &b.game);
-    let revealed: Vec<Cell> = d.app.ui.revealed.iter().collect();
+    let h = d.app.ui.highlight;
+    let revealed: Vec<Cell> = h.revealed().iter().collect();
     let panel = d.app.ui.menu.panel();
     if g.seed != g0.seed {
         // UND-6, DIF-5: a new game.
         if kind != HintKind::NewGame {
             return Err(format!("{kind:?} changed the game"));
         }
-        if g.hints != 0 || g.incorrect_shown.is_some() || !revealed.is_empty() || !g.undo.is_empty() || !g.redo.is_empty() || !g.checkpoints.is_empty() {
+        if g.hints != 0 || g.incorrect_shown.is_some() || h != Highlight::None || !g.undo.is_empty() || !g.redo.is_empty() || !g.checkpoints.is_empty() {
             return Err("UND-6, DIF-5: the new game has a hint state or a history".to_string());
         }
         r.new_games += 1;
@@ -3798,7 +3950,7 @@ fn hint_act_rule(d: &Driver, b: &HintBefore, kind: HintKind, reveals: &mut HashM
                 r.kept += 1;
             }
         }
-        HintKind::Press => {
+        HintKind::Press | HintKind::PenTap(_) => {
             if b.panel.is_some() {
                 // NAV-11, HNT-7: the press only closes the panel, or it is a press in the panel.
                 if !board_same || !same_revealed {
@@ -3836,6 +3988,14 @@ fn hint_act_rule(d: &Driver, b: &HintBefore, kind: HintKind, reveals: &mut HashM
                 r.undo_of_reveal += 1;
             }
         }
+        HintKind::Screen => {
+            // HLT-4, HNT-7: the screen and the return keep Reveal and the board.
+            if !board_same || !same_revealed {
+                return Err(format!("HNT-7: Statistics and the return changed the board ({}) or revealed ({:?} to {revealed:?})", !board_same, b.revealed));
+            }
+            r.screen_kept_reveal += usize::from(!revealed.is_empty());
+            r.screen_removed_digit += usize::from(b.highlight.digit().is_some());
+        }
         HintKind::Restart => {
             // PER-1, PER-2
             if g != g0 {
@@ -3857,6 +4017,7 @@ fn hint_act_rule(d: &Driver, b: &HintBefore, kind: HintKind, reveals: &mut HashM
             }
         }
     }
+    hint_highlight_rule(d, b, kind, r)?;
     if g.incorrect_shown.is_some() && model_hint_state(g) == HintState::Clash {
         r.clash_over_incorrect += 1;
     }
@@ -3867,6 +4028,89 @@ fn hint_act_rule(d: &Driver, b: &HintBefore, kind: HintKind, reveals: &mut HashM
         r.kept_switch_off += 1;
     }
     hint_state_rule(&d.app)
+}
+
+/// The value of `highlight` without Reveal: a digit highlight stays (HNT-7, HLT-7).
+fn model_without_reveal(h: Highlight) -> Highlight {
+    if matches!(h, Highlight::Reveal(_)) {
+        Highlight::None
+    } else {
+        h
+    }
+}
+
+/// The value of `highlight` without a digit highlight: Reveal stays (HLT-4, HLT-6).
+fn model_without_digit(h: Highlight) -> Highlight {
+    if matches!(h, Highlight::Number(_)) {
+        Highlight::None
+    } else {
+        h
+    }
+}
+
+/// HNT-14, HNT-4, HNT-7, HLT-2, HLT-3, HLT-4, HLT-6, HLT-7, UND-9, CMP-3, PER-2: the full value of
+/// `highlight` after one act of the hint sequences, from the state before it. The model does not use
+/// the methods of `Highlight`.
+fn hint_highlight_rule(d: &Driver, b: &HintBefore, kind: HintKind, r: &mut HintReached) -> Result<(), String> {
+    let (g, g0) = (&d.app.game, &b.game);
+    let h = d.app.ui.highlight;
+    let on = d.app.settings.highlight_on;
+    let board_changed = g.value != g0.value || g.marks != g0.marks;
+    let want = match kind {
+        // CMP-3, UND-6, PER-2: no highlight on a complete game, a new game or after a start.
+        _ if g.completed || g.seed != g0.seed => Highlight::None,
+        HintKind::Restart => Highlight::None,
+        HintKind::Row if g.hints > g0.hints => {
+            // HNT-4, HNT-14: Reveal(S ∪ {cell}). S is empty if a digit highlight or None was before.
+            let mut s = sudoku::game::CellSet::default();
+            for cell in b.revealed.iter().copied().chain(cells().filter(|&(rr, cc)| g0.value[rr as usize][cc as usize] == 0 && g.value[rr as usize][cc as usize] != 0)) {
+                s.insert(cell);
+            }
+            r.reveal_removed_digit += usize::from(b.highlight.digit().is_some());
+            Highlight::Reveal(s)
+        }
+        // HNT-2, HNT-3: the gray row and the reveal of an incorrect number do not change the highlight.
+        HintKind::Row => b.highlight,
+        // HLT-6: turning off the switch removes only a digit highlight. All other acts of the list keep
+        // the highlight (HLT-7, HNT-7).
+        HintKind::Same if b.highlight_on && !on => {
+            r.switch_removed_digit += usize::from(b.highlight.digit().is_some());
+            model_without_digit(b.highlight)
+        }
+        HintKind::Same | HintKind::NewGame => b.highlight,
+        HintKind::Screen => model_without_digit(b.highlight),
+        // NAV-11: a press with an open panel only closes the panel.
+        HintKind::Press | HintKind::PenTap(_) if b.panel.is_some() => b.highlight,
+        HintKind::PenTap((rr, cc)) if g0.value[rr as usize][cc as usize] != 0 => {
+            // HLT-3: the tap compares with the digit at the press. The press removed Reveal, thus after
+            // Reveal the tap sets Number(v) also on the digit of a revealed cell (no toggle).
+            let v = g0.value[rr as usize][cc as usize];
+            if let Highlight::Reveal(s) = b.highlight {
+                r.tap_replaced_reveal += 1;
+                r.tap_on_revealed_digit += usize::from(s.iter().any(|(sr, sc)| g0.value[sr as usize][sc as usize] == v));
+            }
+            if !on || b.highlight.digit() == Some(v) {
+                r.tap_toggled_off += usize::from(on);
+                Highlight::None
+            } else {
+                Highlight::Number(v)
+            }
+        }
+        // HNT-7, HLT-7: a pen press or an eraser press on the board, and the pen press of ink (also when
+        // the read gives a "?"), remove Reveal and keep a digit highlight.
+        HintKind::Press | HintKind::PenTap(_) | HintKind::Write => model_without_reveal(b.highlight),
+        // UND-9: an undo, a redo or a Restore that changes the board removes Reveal and keeps the digit.
+        HintKind::History if board_changed => model_without_reveal(b.highlight),
+        HintKind::History => b.highlight,
+    };
+    if h != want {
+        return Err(format!("HNT-14: {kind:?} gave the highlight {h:?}, the rules give {want:?}, from {:?}", b.highlight));
+    }
+    let board_act = matches!(kind, HintKind::Write) || (matches!(kind, HintKind::Press | HintKind::PenTap(_)) && b.panel.is_none()) || (kind == HintKind::History && board_changed);
+    if board_act && b.highlight.digit().is_some() && h == b.highlight {
+        r.digit_kept_by_board += 1;
+    }
+    Ok(())
 }
 
 /// Opens the menu if it is closed. The rule of the act: no change (HNT-7).
@@ -4010,7 +4254,22 @@ fn hint_step(d: &mut Driver, a: &HintAct, reveals: &mut HashMap<[[u8; 9]; 9], Ce
             };
             hint_kind(d, HintKind::Press, reveals, r, |d| d.erase(cell))
         }
-        HintAct::PenTap(cr, cc, digit) => hint_kind(d, HintKind::Press, reveals, r, |d| d.tap_micro((cr, cc), digit)),
+        HintAct::PenTap(cr, cc, digit) => hint_kind(d, HintKind::PenTap((cr, cc)), reveals, r, |d| d.tap_micro((cr, cc), digit)),
+        HintAct::TapNumber(k, same) => {
+            let g = &d.app.game;
+            let h = d.app.ui.highlight;
+            let digits: Vec<u8> = match h {
+                Highlight::Number(v) => vec![v],
+                Highlight::Reveal(s) => s.iter().map(|c| g.value_at(c)).collect(),
+                Highlight::None => Vec::new(),
+            };
+            let numbers: Vec<Cell> = cells().filter(|&c| g.value_at(c) != 0 && (!same || digits.is_empty() || digits.contains(&g.value_at(c)))).collect();
+            if numbers.is_empty() {
+                return Ok(());
+            }
+            let cell = numbers[k as usize % numbers.len()];
+            hint_kind(d, HintKind::PenTap(cell), reveals, r, |d| d.tap_micro(cell, 5))
+        }
         HintAct::FingerBoard(cr, cc) => {
             let (x, y) = micro_center((cr, cc), 5);
             hint_same(d, reveals, r, |d| d.finger_tap(x, y))
@@ -4051,7 +4310,7 @@ fn hint_step(d: &mut Driver, a: &HintAct, reveals: &mut HashMap<[[u8; 9]; 9], Ce
                 return Ok(());
             }
             let (x, y) = switch_point(Switch::HighlightNumbers);
-            // HLT-6, HNT-7: the switch does not change `revealed`.
+            // HLT-6, HNT-7: the switch does not change Reveal. Off removes a digit highlight.
             hint_same(d, reveals, r, |d| d.finger_tap(x, y))
         }
         HintAct::Turn => hint_same(d, reveals, r, |d| {
@@ -4061,7 +4320,7 @@ fn hint_step(d: &mut Driver, a: &HintAct, reveals: &mut HashMap<[[u8; 9]; 9], Ce
         }),
         HintAct::Statistics => {
             hint_no_panel(d, reveals, r)?;
-            hint_same(d, reveals, r, |d| {
+            hint_kind(d, HintKind::Screen, reveals, r, |d| {
                 d.button(Button::Statistics);
                 let (x, y) = pixel_center(layout::back_button());
                 d.finger_tap(x, y);
@@ -4130,7 +4389,7 @@ fn hint_sequence(seed: u64, acts: &[HintAct], fonts: &sudoku::font::Fonts) -> Re
 proptest! {
     #![proptest_config(ProptestConfig { cases: 32, max_shrink_iters: 300, ..ProptestConfig::default() })]
 
-    /// HNT-1 to HNT-8, UND-6, UND-9, CMP-3, PER-1, PER-2, BRD-7 with random hint requests, numbers,
+    /// HNT-1 to HNT-8, HNT-14, UND-6, UND-9, CMP-3, PER-1, PER-2, BRD-7 with random hint requests, numbers,
     /// erasures, Undo, Redo, checkpoints, switches, turns, restarts and new games, in all layouts.
     #[test]
     fn the_hint_rules_hold_for_random_play(seed in any::<u64>(), acts in proptest::collection::vec(hint_act_with_new_game(), 1..50)) {
@@ -4171,6 +4430,14 @@ fn the_hint_sequences_reach_each_rule() {
         all.gray_lightbulb += r.gray_lightbulb;
         all.new_games += r.new_games;
         all.colors_checked += r.colors_checked;
+        all.reveal_removed_digit += r.reveal_removed_digit;
+        all.tap_replaced_reveal += r.tap_replaced_reveal;
+        all.tap_on_revealed_digit += r.tap_on_revealed_digit;
+        all.tap_toggled_off += r.tap_toggled_off;
+        all.switch_removed_digit += r.switch_removed_digit;
+        all.screen_kept_reveal += r.screen_kept_reveal;
+        all.screen_removed_digit += r.screen_removed_digit;
+        all.digit_kept_by_board += r.digit_kept_by_board;
     }
     println!("{all:?}");
     assert!(all.reveals > 0, "HNT-4: no reveal");
@@ -4194,4 +4461,12 @@ fn the_hint_sequences_reach_each_rule() {
     assert!(all.gray_lightbulb > 0, "HNT-1: no tap on the gray lightbulb");
     assert!(all.new_games > 0, "UND-6: no new game");
     assert!(all.colors_checked > 0, "BRD-7: no check of the colors");
+    assert!(all.reveal_removed_digit > 0, "HNT-4, HNT-14: no reveal with a digit highlight");
+    assert!(all.tap_replaced_reveal > 0, "HLT-3, HNT-14: no tap on a number with Reveal");
+    assert!(all.tap_on_revealed_digit > 0, "HLT-3: no tap on the digit of a revealed cell");
+    assert!(all.tap_toggled_off > 0, "HLT-3: no tap that removed the digit highlight");
+    assert!(all.switch_removed_digit > 0, "HLT-6: no switch off with a digit highlight");
+    assert!(all.screen_kept_reveal > 0, "HLT-4, HNT-7: no Statistics screen with Reveal");
+    assert!(all.screen_removed_digit > 0, "HLT-4: no Statistics screen with a digit highlight");
+    assert!(all.digit_kept_by_board > 0, "HLT-7, UND-9: no board act that kept a digit highlight");
 }

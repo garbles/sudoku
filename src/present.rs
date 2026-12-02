@@ -1127,7 +1127,7 @@ mod tests {
             let cell = self.cells_with(digit)[0];
             self.tap(cell);
             self.wait(600);
-            assert_eq!(self.app.ui.highlight, Some(digit));
+            assert_eq!(self.app.ui.highlight.digit(), Some(digit));
             self.assert_highlight(digit, true);
         }
 
@@ -1687,7 +1687,7 @@ mod tests {
                     assert_eq!(at_lift.len(), 1, "{name}: the updates of the pen lift: {at_lift:?}");
                     assert!(r.fb != shown, "{name}: the framebuffer does not change");
                     assert!(r.shows_the_frame(), "{name}: the framebuffer does not show the frame");
-                    assert_eq!(r.app.ui.highlight, (!same).then_some(w), "{name}");
+                    assert_eq!(r.app.ui.highlight.digit(), (!same).then_some(w), "{name}");
                     r.assert_highlight(v, false);
                     r.assert_highlight(w, !same);
                     // The one update contains the cells of the two digits.
@@ -1829,7 +1829,7 @@ mod tests {
             r.wait(PEN_REGION_SETTLE_MS + 30);
             r.assert_highlight(v, true);
             let at_lift = r.up((q.0 + 1.0, q.1));
-            assert_eq!(r.app.ui.highlight, Some(v), "{layout}: HLT-2: the highlight stays");
+            assert_eq!(r.app.ui.highlight.digit(), Some(v), "{layout}: HLT-2: the highlight stays");
             assert_ne!(r.app.game.marks_at(cell) & crate::game::mark_bit(d), 0, "{layout}: no mark");
             assert_eq!(at_lift.len(), 1, "{layout}: the updates of the pen lift: {at_lift:?}");
             r.assert_highlight(v, true);
@@ -1851,7 +1851,7 @@ mod tests {
             let ink = r.write(a);
             let lift = r.now;
             assert!(!ink.is_empty(), "{name}: the ink does not show");
-            assert_eq!(r.app.ui.highlight, Some(v), "{name}: writing changes the highlight before the read");
+            assert_eq!(r.app.ui.highlight.digit(), Some(v), "{name}: writing changes the highlight before the read");
             r.assert_highlight(v, true);
             let mut before_read = r.wait(crate::app::RECOGNITION_PAUSE_MS - 60);
             before_read.extend(ink.iter().map(|&u| (lift, u)));
@@ -1866,7 +1866,7 @@ mod tests {
             // The read, at the exact time of the app, then the time of the redraw.
             r.now = lift + crate::app::RECOGNITION_PAUSE_MS;
             let mut log: Vec<(u64, Update)> = r.step(None).into_iter().map(|u| (r.now, u)).collect();
-            assert_eq!(r.app.ui.highlight, Some(v), "{name}: the read keeps the highlight");
+            assert_eq!(r.app.ui.highlight.digit(), Some(v), "{name}: the read keeps the highlight");
             let d = r.app.game.value_at(a);
             assert_ne!(d, 0, "{name}: the read gives no number");
             log.extend(r.wait(600));
@@ -1902,14 +1902,14 @@ mod tests {
                 let shown = r.fb.clone();
                 let mut log = r.down((x, y));
                 assert_ne!(r.app.game.value_at(a), 0, "{name}: the press does not read the ink");
-                assert_eq!(r.app.ui.highlight, Some(v), "{name}: the read keeps the highlight");
+                assert_eq!(r.app.ui.highlight.digit(), Some(v), "{name}: the read keeps the highlight");
                 assert_eq!(r.p.pen_region(), None, "{name}: a press on a filled cell keeps the pen region");
                 // The pen stays down after the region stopped: the read must still wait for the lift.
                 log.extend(r.wait(PEN_REGION_SETTLE_MS + 30).into_iter().map(|(_, u)| u));
                 log.extend(r.to((x + 1.0, y)));
                 assert!(r.fb == shown && log.is_empty(), "{name}: an update before the pen lift: {log:?}");
                 log.extend(r.up((x + 1.0, y)));
-                assert_eq!(r.app.ui.highlight, (!same).then_some(w), "{name}");
+                assert_eq!(r.app.ui.highlight.digit(), (!same).then_some(w), "{name}");
                 log.extend(r.wait(600).into_iter().map(|(_, u)| u));
                 assert_eq!(log.len(), 1, "{name}: the updates of the read and of the tap: {log:?}");
                 assert!(r.shows_the_frame(), "{name}");
@@ -2228,12 +2228,12 @@ mod tests {
                 let frame = r.p.frame.data().to_vec();
                 assert_no_ink_and_no_region(&mut r, &[(x, y), (x + 1.0, y)], redraw, &name);
                 r.up((x + 1.0, y));
-                assert!(r.app.ui.highlight.is_some(), "{name}: the tap makes no highlight");
+                assert!(r.app.ui.highlight.digit().is_some(), "{name}: the tap makes no highlight");
                 r.wait(100);
                 assert_no_ink_and_no_region(&mut r, &[(x, y), (x + 1.0, y)], redraw, &name);
                 r.up((x + 1.0, y));
                 r.wait(100);
-                assert_eq!(r.app.ui.highlight, None, "{name}");
+                assert_eq!(r.app.ui.highlight.digit(), None, "{name}");
                 assert!(r.p.frame.data() == &frame[..] && r.shows_the_frame(), "{name}: the tap leaves ink");
 
                 // A stroke in the cell, then a stroke that goes out to an empty cell.

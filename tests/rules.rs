@@ -6,7 +6,7 @@ mod common;
 use std::path::Path;
 
 use common::*;
-use sudoku::app::{Input, Menu, Panel, Screen, Tool, HAND_TOUCH_MS};
+use sudoku::app::{Highlight, Input, Menu, Panel, Screen, Tool, HAND_TOUCH_MS};
 use sudoku::font::{Fonts, Weight};
 use sudoku::game::{cells, mark_bit, peers, Cell};
 use sudoku::layout::{self, Button};
@@ -436,23 +436,23 @@ fn a_second_finger_keeps_the_highlight_and_removes_the_question_mark() {
     let given = cells().find(|&c| d.app.game.is_given(c)).unwrap();
     d.tap_cell(given);
     let v = d.app.game.value_at(given);
-    assert_eq!(d.app.ui.highlight, Some(v));
+    assert_eq!(d.app.ui.highlight, Highlight::Number(v));
     let (bx, by) = button_center(Button::Menu);
     // The second finger is not a hand touch (INP-20), and the first touch is active (INP-15).
     d.wait(HAND_TOUCH_MS);
     d.send(Input::TouchMove { id: 5, x: px, y: py });
     d.finger_tap(bx, by);
-    assert_eq!(d.app.ui.highlight, Some(v), "HLT-7");
+    assert_eq!(d.app.ui.highlight, Highlight::Number(v), "HLT-7");
     assert_eq!(d.app.ui.menu, Menu::Closed, "INP-15: the second finger operates no item");
     let cell = cells().find(|&c| !d.app.game.is_filled(c) && c != palm).unwrap();
     d.write_strokes(&scribble_ink(cell));
     d.wait(d.app.pause_ms + 10);
     assert!(d.app.ui.question.is_some());
-    assert_eq!(d.app.ui.highlight, Some(v), "HLT-2: the read of the ink keeps the highlight");
+    assert_eq!(d.app.ui.highlight, Highlight::Number(v), "HLT-2: the read of the ink keeps the highlight");
     d.send(Input::TouchMove { id: 5, x: px, y: py });
     d.finger_tap(5.0, 1000.0);
     assert_eq!(d.app.ui.question, None, "QST-4");
-    assert_eq!(d.app.ui.highlight, Some(v), "HLT-7: the second finger");
+    assert_eq!(d.app.ui.highlight, Highlight::Number(v), "HLT-7: the second finger");
     d.send(Input::TouchUp { id: 5, x: px, y: py });
 }
 
@@ -646,10 +646,10 @@ fn the_digits_have_their_color_on_each_background() {
     d.app.game = board_of(&["53467891.", ".........", ".........", ".........", ".........", ".........", ".........", ".........", "........."]);
     d.app.game.add_number((0, 8), 2);
     d.app.game.add_number((4, 4), 5);
-    for highlight in [None, Some(2), Some(5)] {
+    for highlight in [Highlight::None, Highlight::Number(2), Highlight::Number(5)] {
         d.app.ui.highlight = highlight;
         let pm = draw_screen(&d.app, &fonts);
-        assert_eq!(cell_background(&pm, (0, 8)), if highlight == Some(2) { Color::Cyan.rgb() } else { Color::Green.rgb() });
+        assert_eq!(cell_background(&pm, (0, 8)), if highlight == Highlight::Number(2) { Color::Cyan.rgb() } else { Color::Green.rgb() });
         assert_eq!(darkest(&pm, (0, 0)), [0, 0, 0], "a starting digit in a completed group");
         assert_eq!(darkest(&pm, (0, 8)), [0x1E, 0x1E, 0x1E], "an entry digit in a completed group");
         assert_eq!(darkest(&pm, (4, 4)), [0x1E, 0x1E, 0x1E], "an entry digit out of a group");
@@ -680,7 +680,7 @@ fn the_clash_color_comes_before_the_highlight_color() {
     let g = reference::sample_game();
     let mut app = reference::app(&fonts);
     app.game = g.clone();
-    app.ui.highlight = Some(9);
+    app.ui.highlight = Highlight::Number(9);
     let mut pm = tiny_skia::Pixmap::new(1620, 2160).unwrap();
     sudoku::render::draw(&mut sudoku::render::Canvas::new(&mut pm, &fonts), &app);
     let nines: Vec<Cell> = cells().filter(|&c| g.value_at(c) == 9).collect();
@@ -779,14 +779,77 @@ fn no_highlight_when_highlights_are_off() {
     d.button(Button::Settings);
     let given = cells().find(|&c| d.app.game.is_given(c)).unwrap();
     d.tap_cell(given);
-    assert_eq!(d.app.ui.highlight, None);
+    assert_eq!(d.app.ui.highlight, Highlight::None);
     // The tap still is an action: it removes a "?" (QST-4).
     let cell = empty_cell(&d.app.game);
     d.write_strokes(&scribble_ink(cell));
     d.wait(d.app.pause_ms + 10);
     assert!(d.app.ui.question.is_some());
     d.tap_cell(given);
-    assert!(d.app.ui.question.is_none() && d.app.ui.highlight.is_none());
+    assert!(d.app.ui.question.is_none() && d.app.ui.highlight == Highlight::None);
+}
+
+#[test]
+fn the_check_permits_only_the_legal_values_of_the_highlight() {
+    // HNT-14, HNT-7, HLT-4, HLT-6, CMP-3, §0 `Highlight`: the debug check refuses Reveal with no cell,
+    // a Reveal cell that is not a correct entry, Reveal or Number on a completed game, Number with the
+    // switch off and Number on a screen that is not Game. It permits Reveal with the switch off and
+    // on the other screens.
+    let check = |d: &Driver| sudoku::invariants::check_app(&d.app);
+    let mut d = Driver::new(43);
+    let reveal = match d.app.game.request_hint() {
+        sudoku::game::Hint::Revealed(cell, _) => cell,
+        h => panic!("HNT-4: a reveal on a new puzzle, not {h:?}"),
+    };
+    let set = |cells: &[Cell]| {
+        let mut s = sudoku::game::CellSet::default();
+        for &c in cells {
+            s.insert(c);
+        }
+        s
+    };
+    d.app.ui.highlight = Highlight::Reveal(set(&[reveal]));
+    check(&d).expect("HNT-4: Reveal of a revealed cell");
+    for (what, h) in [
+        ("Reveal with no cell", Highlight::Reveal(set(&[]))),
+        ("Reveal of a starting number", Highlight::Reveal(set(&[given_cell(&d.app.game)]))),
+        ("Reveal of an empty cell", Highlight::Reveal(set(&[empty_cell(&d.app.game)]))),
+        ("Number(0)", Highlight::Number(0)),
+        ("Number(10)", Highlight::Number(10)),
+    ] {
+        d.app.ui.highlight = h;
+        assert!(check(&d).is_err(), "HNT-14, HNT-7, HLT-2: {what}");
+    }
+    // The switch off: Reveal is legal, Number is not (HLT-6).
+    d.app.settings.highlight_on = false;
+    d.app.ui.highlight = Highlight::Reveal(set(&[reveal]));
+    check(&d).expect("HLT-6, HNT-7: Reveal with the switch off");
+    d.app.ui.highlight = Highlight::Number(5);
+    assert!(check(&d).is_err(), "HLT-6: Number with the switch off");
+    d.app.settings.highlight_on = true;
+    // A different screen: Reveal is legal, Number is not (HLT-4).
+    for screen in [Screen::Manual, Screen::Statistics, Screen::Licenses] {
+        d.app.screen = screen;
+        d.app.ui.highlight = Highlight::Reveal(set(&[reveal]));
+        check(&d).unwrap_or_else(|e| panic!("HNT-7: Reveal on {screen:?}: {e}"));
+        d.app.ui.highlight = Highlight::Number(5);
+        assert!(check(&d).is_err(), "HLT-4: Number on {screen:?}");
+    }
+    d.app.screen = Screen::Game;
+    // A completed game: only None (CMP-3).
+    for c in cells().collect::<Vec<_>>() {
+        if !d.app.game.is_filled(c) {
+            d.app.game.add_number(c, d.app.game.solution[c.0 as usize][c.1 as usize]);
+        }
+    }
+    assert!(d.app.game.completed);
+    d.app.ui.menu = Menu::Open(None);
+    d.app.ui.highlight = Highlight::None;
+    check(&d).expect("CMP-3: None on a completed game");
+    for h in [Highlight::Reveal(set(&[reveal])), Highlight::Number(5)] {
+        d.app.ui.highlight = h;
+        assert!(check(&d).is_err(), "CMP-3, HLT-1, HNT-7: {h:?} on a completed game");
+    }
 }
 
 #[test]
@@ -901,10 +964,10 @@ fn a_control_released_after_a_pen_tap_keeps_the_highlight() {
     let given = cells().find(|&c| d.app.game.is_given(c)).unwrap();
     d.tap_cell(given);
     let v = d.app.game.value_at(given);
-    assert_eq!(d.app.ui.highlight, Some(v));
+    assert_eq!(d.app.ui.highlight, Highlight::Number(v));
     d.send(Input::TouchUp { id: 1, x, y });
     assert!(d.app.ui.menu.is_open());
-    assert_eq!(d.app.ui.highlight, Some(v), "HLT-4: the menu opened with a highlight");
+    assert_eq!(d.app.ui.highlight, Highlight::Number(v), "HLT-4: the menu opened with a highlight");
 }
 
 #[test]
@@ -1197,7 +1260,7 @@ fn the_restart_dialog_shows_only_at_the_first_start_while_the_update_is_not_comp
         if dialog {
             // R§9.2: the dialog shows over the game screen, with no ink, no highlight, no "?" and no x.
             assert_eq!(app.screen, Screen::Game, "{case}");
-            assert_eq!((app.ui.highlight, app.ui.question, app.ui.refused), (None, None, None), "{case}");
+            assert_eq!((app.ui.highlight, app.ui.question, app.ui.refused), (Highlight::None, None, None), "{case}");
         }
     }
 

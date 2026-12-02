@@ -1645,3 +1645,23 @@ Not examined on the tablet:
 - The time of a reveal on a Hard board.
 - The statistics columns on the Move, and all Move layouts (the owner has no Move: the Move images are
   the check).
+
+## Owner request: one highlight state, 2026-12-01
+
+Request: when a number is highlighted and the player asks for a hint, the revealed number showed
+together with the digit highlight. The owner expected that only the revealed numbers show. The
+highlight is one state with three values: none, Number (a digit) and Reveal (a set of cells).
+
+Examined on the tablet (build `dev/reveal-hl`): tap a number, open the Hint panel, tap "Reveal one
+number": only the revealed cell shows the highlight. Tap a number: the reveal goes and the digit
+highlight shows. The owner approved the first prototype.
+
+Values that the owner rejected: none.
+
+Decisions (REQUIREMENTS.md §3.2, §6.2, §9.5):
+
+- The digit highlight does not come back after a reveal (not after the panel closes, not after an
+  undo of the reveal).
+- A tap with Reveal at the press never toggles: it sets Number for its digit.
+- The switch "Highlight numbers" and leaving the board remove only a digit highlight. Reveal stays.
+- The pixels of each state do not change (the snapshot tool must agree with `images/pro/`).

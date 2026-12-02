@@ -207,9 +207,12 @@ The game screen has three independent parts:
   ([§6.1](#61-automatic-pencil-mark-hiding)).
 
 Overlays occur only when the puzzle is in progress. A completed puzzle does not show overlays.
-The highlight of the numbers that a hint reveals and the clash color of a revealed incorrect number
-([§9.5](#95-hint-panel)) are separate states. They are not in the diagram below, and the rules of this section
-for "a highlight" do not apply to them (owner approval 2026-11-24).
+The board has **one highlight state** with three values: none, **Number** (all numbers of one digit)
+and **Reveal** (the cells of the numbers that hints revealed, at least one cell). A digit highlight
+and revealed numbers never show together (owner approval 2026-12-01). The rules of this section for
+"a highlight" are about a digit highlight; [§6.2](#62-highlights) and [§9.5](#95-hint-panel) give the
+rules of each value. The clash color of a revealed incorrect number ([§9.5](#95-hint-panel)) is a
+separate state (owner approval 2026-11-24). It is not in the diagram below.
 A highlight can show while the menu or a panel is open. Only the items in [§6.2](#62-highlights) remove
 a highlight. A highlight stays through a pencil mark, an x, a "?", a number from ink and a stroke on a
 filled cell (owner approval 2026-11-17). A finger or a hand on the screen does not remove it (owner approval 2026-11-07). A "?" or an x can
@@ -298,8 +301,8 @@ When the tablet turns, the game does not change. Ink that waits for the recognit
 in progress are removed, because their positions are not correct after the turn. The "?" and the x
 stay on the same cell (and the x on the same digit) for the rest of their time. A pen tap in progress
 at the turn makes no x, because the pen gesture stops (this follows from the owner approval
-2026-11-04). A highlight stays (owner approval 2026-11-07). The highlight of the revealed numbers, the
-revealed incorrect number and an open Hint panel also stay ([§9.5](#95-hint-panel); owner approval 2026-11-24).
+2026-11-04). A highlight (a digit or revealed numbers) stays (owner approval 2026-11-07). The revealed
+incorrect number and an open Hint panel also stay ([§9.5](#95-hint-panel); owner approval 2026-11-24).
 
 ## 4. Cells
 
@@ -648,10 +651,30 @@ Tap a number with the pen (a starting number or your number). The app then gives
 complete group that has that digit shows the highlight color, not the completed color
 ([§4.2](#42-cell-background-color); owner approval 2026-11-04 and 2026-11-05).
 
-This section is about the highlight of a digit. The highlight of the numbers that a hint reveals
-([§9.5](#95-hint-panel)) is a separate state with the same color. The lists below do not apply to it: it has
-its own list of the inputs that remove it, and the switch "Highlight numbers" does not change it
-(owner approval 2026-11-24).
+This section is about the value Number of the highlight state ([§3.2](#32-game-screen-states)). The
+value Reveal (the numbers that a hint reveals, [§9.5](#95-hint-panel)) has the same color. The lists
+below do not apply to it: it has its own list of the inputs that remove it, and the switch "Highlight
+numbers" does not remove it (owner approval 2026-11-24).
+
+**One state (owner approval 2026-12-01, tested on the tablet):**
+
+- A hint reveal removes a digit highlight. The state becomes Reveal: the earlier revealed cells and
+  the new cell. The digit highlight does not come back (not after the Hint panel closes, not after an
+  undo of the reveal).
+- A pen tap on a number removes the revealed numbers (the press already removes them,
+  [§9.5](#95-hint-panel)). The tap then sets Number for its digit, or none if the tap toggles the
+  digit off or if the switch "Highlight numbers" is off. The tap toggles only against a digit
+  highlight: when revealed numbers show at the press, a tap on a number of any digit sets Number
+  (no toggle).
+- Turning off "Highlight numbers" and leaving the board remove only a digit highlight. Revealed
+  numbers stay.
+- A read of ink that gives a number, and an Undo, a Redo or a Restore that changes the board, remove
+  the revealed numbers. A digit highlight stays. A "?", an x, and an Undo or Redo that does not change
+  the board change nothing.
+- A pen press or an eraser press on the board removes the revealed numbers. The eraser does not
+  remove a digit highlight.
+- The state is none at a new game, at completion and at a start of the app. The app does not save it.
+  The update dialog does not change it. A finger changes it never.
 
 **Only these remove a highlight** (owner approval 2026-11-07 and 2026-11-17):
 
@@ -1718,13 +1741,16 @@ If that read gives a clash, the row is not available and the request changes not
   [§10](#10-cell-colors-panel)), with no time limit.
 - More reveals with no action on the board between them keep all revealed cells in the highlight
   color.
-- It is a separate state from the highlight of a digit ([§6.2](#62-highlights)). The two use the same
-  color. It shows also when the switch "Highlight numbers" is off: the switch does not change it.
+- It is the value Reveal of the one highlight state, with the value Number of a digit highlight
+  ([§6.2](#62-highlights); owner approval 2026-12-01). The two use the same color and never show
+  together: a reveal removes a digit highlight, and a pen tap on a number removes the revealed numbers.
+  Reveal shows also when the switch "Highlight numbers" is off: the switch does not change it.
 - Each highlighted revealed cell holds a number of the player that is the solution of its cell and
   that does not clash (review finding 2026-11-24).
 - **Only these remove it**, for all revealed cells together:
   - A pen press or an eraser press on the board that operates the board.
-  - A number that the app reads from ink.
+  - A pen tap on a number (at the pen lift; it sets a digit highlight, [§6.2](#62-highlights)).
+  - A number that the app reads from ink (not a "?" or an x).
   - An Undo, a Redo or a Restore that changes the board.
   - A new game and completion.
   - A restart of the app (the app does not save it).

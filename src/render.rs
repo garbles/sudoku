@@ -788,7 +788,6 @@ fn draw_game(c: &mut Canvas, app: &App) {
         highlight: app.ui.highlight,
         question: app.ui.question.map(|(cell, _)| cell),
         refused: app.ui.refused.map(|(cell, digit, _)| (cell, digit)),
-        revealed: app.ui.revealed,
     };
     draw_board(c, g, &app.settings, overlays);
 
@@ -1152,14 +1151,13 @@ pub struct PenDrawn {
     pub refused: Option<u8>,
 }
 
-/// The temporary items on the board (§3.2): the digit of the highlight, the cell of the "?", the
-/// cell and the digit of the x, and the cells of the revealed numbers (§9.5).
+/// The temporary items on the board (§3.2): the highlight (a digit or the revealed
+/// numbers, §9.5), the cell of the "?", and the cell and the digit of the x.
 #[derive(Clone, Copy)]
 struct BoardOverlays {
-    highlight: Option<u8>,
+    highlight: crate::app::Highlight,
     question: Option<crate::game::Cell>,
     refused: Option<(crate::game::Cell, u8)>,
-    revealed: CellSet,
 }
 
 /// The cached areas of the board (refer to `draw_board`). An area is drawn at its true position: the
@@ -1568,7 +1566,7 @@ fn cell_look(g: &Game, settings: &Settings, colors: &BoardColors, overlays: Boar
         let incorrect = g.incorrect_shown.is_some_and(|shown| shown.cell == cell);
         let bg = if colors.clashing.contains(cell) || incorrect {
             settings.color_clash.rgb()
-        } else if overlays.highlight == Some(v) || overlays.revealed.contains(cell) {
+        } else if overlays.highlight.digit() == Some(v) || overlays.highlight.revealed().contains(cell) {
             settings.color_highlight.rgb()
         } else if let Some(rgb) = completed {
             rgb
